@@ -31,6 +31,8 @@ public final class Core {
     private static Context app;
     private static volatile Process proc;
     private static long startedAt = 0;
+    /** 「测试此通道」指定的目标 model（全渠道池精确路由，如 kilo::kilo-auto/free）；用完即清。 */
+    public static volatile String pendingTestModel = "";
     private static final List<String> logs = Collections.synchronizedList(new ArrayList<String>());
     private static final List<LogListener> listeners = Collections.synchronizedList(new ArrayList<LogListener>());
 
@@ -247,13 +249,13 @@ public final class Core {
         return sb.toString();
     }
 
-    /** 原生通道补全 userId：Node 的 fetch 在 Android 上常失败，这里用 Java 直连 user-njs。 */
+    /** 原生通道校验/补全 userId：以令牌解析出的 userDomainId 为唯一准绳。
+     *  【修复 userId 不一致】不再只在 userId 为空时才解析——手填的错误 userId 一律按令牌校正。 */
     public static synchronized String resolveUserIdDirect() {
         JSONObject c = config();
         String uid = c.optString("userId", "");
-        if (!uid.isEmpty()) return uid;
         String auth = c.optString("authorization", "");
-        if (auth.isEmpty()) return "";
+        if (auth.isEmpty()) return uid;
         try {
             String body = postJson("https://user-njs.yun.139.com/user/getUser", c, null, false, "{}");
             JSONObject j = new JSONObject(body);
@@ -261,14 +263,18 @@ public final class Core {
             String id = data != null ? data.optString("userDomainId", "") : "";
             if (id.isEmpty()) id = j.optString("userDomainId", "");
             if (!id.isEmpty()) {
-                JSONObject o = config();
-                o.put("userId", id);
-                persistUid(id);
-                saveConfig(o);
-                if (isRunning()) restart();
-            } else {
+                if (!id.equals(uid)) {
+                    log("[userId] 与令牌不一致，按令牌校正: " + (uid.isEmpty() ? "(空)" : uid) + " -> " + id);
+                    JSONObject o = config();
+                    o.put("userId", id);
+                    persistUid(id);
+                    saveConfig(o);
+                    if (isRunning()) restart();
+                }
+                return id;
             }
-            return id;
+            // 令牌解析失败：返回空串表示"未确认"，让轮询/调用方稍后重试（不清空已有配置）
+            return "";
         } catch (Exception e) {
             log("[userId] 原生通道获取失败: " + e.getMessage());
             return "";
@@ -290,10 +296,13 @@ public final class Core {
                     try {
                         JSONObject c = config();
                         if (c.optString("authorization", "").isEmpty()) return;
-                        if (!c.optString("userId", "").isEmpty()) { cancelUserIdAutoFill(); return; }
+                        // 【修复 userId 不一致】即便 userId 已有值也必须用令牌校验一次：
+                        // resolveUserIdDirect 会以令牌为准校正在配置里的错误值，返回空串代表尚未确认。
                         String got = resolveUserIdDirect();
                         if (!got.isEmpty()) {
-                            cancelUserIdAutoFill();
+                            // 校验/校正完成且 userId 已与令牌一致，停止轮询
+                            String now = config().optString("userId", "");
+                            if (got.equals(now)) cancelUserIdAutoFill();
                         }
                     } catch (Throwable t) {
                         log("[userId] 自动补全轮询出错: " + t.getMessage());
@@ -315,9 +324,11 @@ public final class Core {
         JSONObject c = config();
         String channel = c.optString("channel", "mcloud");
 
-        // 【修复】custom 通道：模型来自自定义上游，必须经本地网关 /v1/models 拉取，
+        // 【修复】custom / pool 通道：模型来自自定义上游，必须经本地网关 /v1/models 拉取，
         // 绝不能用中国移动令牌/userId 去请求 ai.yun.139.com（那样必然失败或列错模型）。
-        if ("custom".equals(channel)) {
+        if ("custom".equals(channel) || "pool".equals(channel)) {
+            // 【修复连接竞态】切换上游后网关可能正在重启，等端口就绪再拉模型
+            if (!waitForGateway(12000)) return "{\"ok\":false,\"message\":\"代理启动超时，请点「重启代理」后重试\"}";
             String base = "http://" + c.optString("host", "127.0.0.1") + ":" + c.optInt("port", 8787);
             HttpURLConnection conn = null;
             try {
@@ -425,11 +436,38 @@ public final class Core {
         }
     }
 
+    /** 等待本地网关真正就绪（node 进程启动到监听端口需要数百毫秒）。
+     *  isRunning() 只看进程非空，不能代表端口可连——这正是「Failed to connect to /127.0.0.1:8787」的根因。
+     *  @return true=端口可连；false=超时仍未就绪 */
+    public static boolean waitForGateway(long timeoutMs) {
+        JSONObject c = config();
+        String url = "http://" + c.optString("host", "127.0.0.1") + ":" + c.optInt("port", 8787) + "/health";
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            if (!isRunning()) return false;
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(url).openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(1500);
+                conn.setReadTimeout(1500);
+                if (conn.getResponseCode() == 200) return true;
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+            try { Thread.sleep(250); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); break; }
+        }
+        return false;
+    }
+
     /** 模型连通性测试：经本地代理发一句「用一句话介绍你自己」，非流式等正文回复。 */
     public static String testModel() {
         JSONObject c = config();
         String base = "http://" + c.optString("host", "127.0.0.1") + ":" + c.optInt("port", 8787);
         if (!isRunning()) return "{\"ok\":false,\"message\":\"代理未启动，请先启动代理\"}";
+        // 【修复连接竞态】保存配置触发 restart 后，必须等端口真正就绪再发请求，否则报 Failed to connect
+        if (!waitForGateway(12000)) return "{\"ok\":false,\"message\":\"代理启动超时，请检查日志或点「重启代理」重试\"}";
         long t0 = System.currentTimeMillis();
         try {
             HttpURLConnection conn = (HttpURLConnection) new URL(base + "/v1/chat/completions").openConnection();
@@ -441,11 +479,33 @@ public final class Core {
             String key = c.optString("apiKey", "");
             if (!key.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + key);
             JSONObject req = new JSONObject();
-            // custom 通道：用上游模型名，别把中国移动模型名发给第三方（会报"模型不存在"）
+            // 测试目标 model 优先级：
+            // ① 全渠道池「测试此通道」传入的 "渠道id::模型"（精确路由，用完即清）
+            // ② custom 单通道的上游模型名
+            // ③ 配置默认模型
             String testModel = c.optString("model", "");
-            if ("custom".equals(c.optString("channel", ""))) {
+            String pending = pendingTestModel;
+            pendingTestModel = "";
+            if (pending != null && !pending.isEmpty()) {
+                testModel = pending;
+            } else if ("custom".equals(c.optString("channel", ""))) {
                 String um = c.optString("upstreamModel", "");
                 if (!um.isEmpty()) testModel = um;
+            } else if ("pool".equals(c.optString("channel", ""))) {
+                // pool 模式未指定具体渠道：用第一个启用渠道的 id::model
+                org.json.JSONArray ups = c.optJSONArray("upstreams");
+                if (ups != null) {
+                    for (int i = 0; i < ups.length(); i++) {
+                        JSONObject u = ups.getJSONObject(i);
+                        boolean enabled = u.optBoolean("keyless", false)
+                            || !u.optString("key", "").trim().isEmpty();
+                        if (enabled && u.optBoolean("enabled", true) && !u.optString("base", "").isEmpty()) {
+                            String um = u.optString("model", "");
+                            testModel = u.optString("id", "") + "::" + um;
+                            break;
+                        }
+                    }
+                }
             }
             req.put("model", testModel);
             req.put("stream", false);

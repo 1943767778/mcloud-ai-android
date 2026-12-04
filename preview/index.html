@@ -129,7 +129,7 @@
         </div>
 
         <div class="group">
-          <div class="group-title"><svg><use href="#i-globe"/></svg>模型通道 <span class="ui-meta">（全部列出，点选要用的通道）</span></div>
+          <div class="group-title"><svg><use href="#i-globe"/></svg>模型通道 <span class="ui-meta">（全部渠道并行启用 · 免Key/已配Key自动生效）</span></div>
           <div id="channelList" class="channel-list"></div>
           <div id="customChanFields" style="display:none">
             <div class="ui-title" id="chanEditTitle">编辑通道</div>
@@ -138,11 +138,11 @@
             <label class="field"><span>模型名（可选覆盖）</span><input id="cfgUpstreamModel" type="text" spellcheck="false" placeholder="如 kilo-auto/free"></label>
             <div class="chan-edit-actions">
               <button id="testChannel" class="soft-btn" type="button"><svg><use href="#i-bolt"/></svg>测试此通道</button>
-              <button id="applyChannel" class="primary-btn" type="button"><svg><use href="#i-check"/></svg>启用此通道</button>
+              <button id="applyChannel" class="primary-btn" type="button"><svg><use href="#i-check"/></svg>保存全部渠道</button>
             </div>
             <div id="channelResult" class="proxy-result"></div>
           </div>
-          <p class="usage-tip" style="margin:8px 0 0">可在「模型源」页测速、添加自定义 API →</p>
+          <p class="usage-tip" style="margin:8px 0 0">全部渠道默认并行启用：免密钥的直接生效，需密钥的填 Key 后自动生效。点某渠道可编辑其 Key/模型，改完点「保存全部渠道」。测速与添加自定义 API 去「模型源」页 →</p>
         </div>
 
         <div class="group">

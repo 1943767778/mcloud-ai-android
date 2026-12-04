@@ -1,6 +1,13 @@
 /* 浏览器预览用的假原生桥：模拟网关进程、日志、配置、终端、独立通道与会话存储 */
 (function () {
-  var cfg = { host: '127.0.0.1', port: 8787, model: 'huoshan_deepseek_v4_1_flash', authorization: 'Basic cHJldmlldw==', userId: 'preview-user', adminToken: '' };
+  var cfg = { host: '127.0.0.1', port: 8787, model: 'huoshan_deepseek_v4_1_flash', authorization: 'Basic cHJldmlldw==', userId: 'preview-user', adminToken: '', channel: 'pool' };
+  // 预览：全渠道池示例（免Key直接启用，需Key未配暂不启用）；真机由 app.js 的 syncUpstreams 从数据源生成
+  cfg.upstreams = [
+    { id: 'kilo', name: 'Kilo 免费池', base: 'https://api.kilo.ai/api/openrouter', key: '', model: 'kilo-auto/free', keyless: true, enabled: true, builtin: true },
+    { id: 'llm7', name: 'LLM7', base: 'https://api.llm7.io/v1', key: '', model: 'default', keyless: true, enabled: true, builtin: true },
+    { id: 'modelscope', name: 'ModelScope 魔搭', base: 'https://api-inference.modelscope.cn/v1', key: '', model: 'deepseek-ai/DeepSeek-V3', keyless: false, enabled: false, builtin: true },
+    { id: 'zhipu', name: '智谱 GLM Flash', base: 'https://open.bigmodel.cn/api/paas/v4', key: '', model: 'glm-4.7-flash', keyless: false, enabled: false, builtin: true }
+  ];
   var lines = [
     '[engine] 已启动 node · 工作目录 /data/user/0/com.mc.proxy/files/proxy',
     '[OUT] [config] 已加载 config.json',

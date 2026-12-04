@@ -194,15 +194,24 @@
     $('#cfgModel').value = cfg.model || '';
     $('#cfgApiKey').value = cfg.apiKey || '';
     $('#cfgAdmin').value = cfg.adminToken || '';
-    // 模型通道
-    var ch = cfg.channel || 'mcloud';
-    $$('.chan-opt').forEach(function (b) { b.classList.toggle('selected', b.dataset.chan === ch); });
-    $('#customChanFields').style.display = ch === 'custom' ? '' : 'none';
+    // 模型通道（全渠道池：所有渠道默认全部启用，启用只由密钥配置决定）
+    if (!Array.isArray(cfg.upstreams) || !cfg.upstreams.length) {
+      // 首次：从内置数据源 + 自定义 API 生成完整渠道池
+      if (typeof syncUpstreams === 'function') syncUpstreams();
+    }
+    // 兼容旧配置：迁移旧的 upstreamBase/Key/Model 到池里的 custom 渠道
+    if (cfg.upstreamBase && Array.isArray(cfg.upstreams)) {
+      var legacy = cfg.upstreams.filter(function (u) { return u.id === 'custom'; })[0];
+      if (!legacy || !legacy.base) {
+        cfg.upstreams.push({ id: 'custom', name: '自定义（旧配置）', base: cfg.upstreamBase, key: cfg.upstreamKey || '',
+          model: cfg.upstreamModel || '', keyless: !(cfg.upstreamKey || ''), needKey: !!(cfg.upstreamKey || ''),
+          builtin: false, enabled: true });
+      }
+    }
+    $('#customChanFields').style.display = '';
     $('#cfgUpstreamBase').value = cfg.upstreamBase || '';
     $('#cfgUpstreamKey').value = cfg.upstreamKey || '';
     $('#cfgUpstreamModel').value = cfg.upstreamModel || '';
-    // 记录当前启用的自定义通道 key，用于回显选中态
-    if (ch === 'custom' && cfg.upstreamBase) activeChannelKey = findChannelKeyByBase(cfg.upstreamBase);
     if (typeof renderChannels === 'function') renderChannels();
     $('#rawCfg').value = JSON.stringify(cfg, null, 2);
     theme = cfg.theme || 'dark';
@@ -222,10 +231,11 @@
     cfg.model = $('#cfgModel').value.trim();
     cfg.apiKey = $('#cfgApiKey').value.trim();
     cfg.adminToken = $('#cfgAdmin').value.trim();
-    cfg.channel = chosenChannel;
+    // 全渠道池：保存时同步整个池（按密钥自动启用），不再用单选 chosenChannel 覆盖
     cfg.upstreamBase = $('#cfgUpstreamBase').value.trim().replace(/\/+$/, '');
     cfg.upstreamKey = $('#cfgUpstreamKey').value.trim();
     cfg.upstreamModel = $('#cfgUpstreamModel').value.trim();
+    if (typeof syncUpstreams === 'function') syncUpstreams();
     cfg.theme = theme;
     if (hasNative && N.saveConfig(JSON.stringify(cfg))) { toast('配置已保存，代理已重启', 'ok'); }
     else toast('保存失败');
@@ -528,6 +538,16 @@
   }
   function vendorOf(id) {
     var s = String(id || '');
+    // 全渠道池：模型 id 形如 "kilo::kilo-auto/free" → 按渠道名分组（Kilo / LLM7 / …）
+    var sep = s.indexOf('::');
+    if (sep > 0) {
+      var ch = s.slice(0, sep);
+      var names = { kilo: 'Kilo 免费池', llm7: 'LLM7', ovh: 'OVHcloud', blockrun: 'BlockRun',
+        opencode: 'OpenCode Zen', pollinations: 'Pollinations', modelscope: 'ModelScope 魔搭',
+        zhipu: '智谱 GLM', siliconflow: '硅基流动', bailian: '阿里百炼', github: 'GitHub Models',
+        groq: 'Groq', cerebras: 'Cerebras' };
+      return names[ch] || ch;
+    }
     if (s.indexOf('/') > 0) return s.split('/')[0];
     var m = s.match(/^([a-z]+)[-_]/i);
     return m ? m[1] : '其他';
@@ -695,73 +715,106 @@
 
   /* ---------- 模型通道切换（全部列出，点选要配置的通道） ---------- */
   var chosenChannel = 'mcloud';
-  var activeChannelKey = ''; // 当前点选的通道 key（数据源索引或 'custom'/'mcloud'）
-  function collectChannels() {
-    var list = [{ key: 'mcloud', name: '中国移动云盘', badge: '内置免费', base: '', keyName: '', model: cfg.model || '', mcloud: true }];
-    (DIRECT_SOURCES || []).forEach(function (x, i) {
-      list.push({ key: 'd' + i, name: x.name, badge: x.badge, base: (x.apply && x.apply.base) || '', keyName: (x.apply && x.apply.key) || '', model: (x.apply && x.apply.model) || '' });
+  var activeChannelKey = ''; // 当前编辑的渠道 key（用于回填编辑区）
+
+  // ---------- 全渠道池：所有渠道默认全部启用，启用只由密钥配置决定 ----------
+  // 数据源定义在文件下方（DIRECT_SOURCES/CN_KEY_SOURCES/OFFICIAL_SOURCES），此处函数会提升，调用时已就绪。
+  function allSourceDefs() {
+    var defs = [];
+    (DIRECT_SOURCES || []).forEach(function (x) { defs.push(x); });
+    (CN_KEY_SOURCES || []).forEach(function (x) { defs.push(x); });
+    (OFFICIAL_SOURCES || []).forEach(function (x) { defs.push(x); });
+    return defs;
+  }
+  // 从内置数据源 + 用户自定义 API 构建完整渠道目录；keyless = 免密钥（badgeKey 为假）
+  function buildChannelCatalog() {
+    var list = [];
+    allSourceDefs().forEach(function (x) {
+      list.push({
+        id: x.id || ('src_' + x.name), name: x.name,
+        base: (x.apply && x.apply.base) || '', model: (x.apply && x.apply.model) || '',
+        keyless: !x.badgeKey, needKey: !!x.badgeKey, builtin: true, badge: x.badge
+      });
     });
     (cfg.customApis || []).forEach(function (x, i) {
-      list.push({ key: 'c' + i, name: x.name || ('自定义 ' + (i + 1)), badge: '我的', base: x.base || '', keyName: x.key || '', model: x.model || '', custom: true, idx: i });
+      list.push({
+        id: x.id || ('c' + i), name: x.name || ('自定义 ' + (i + 1)),
+        base: x.base || '', key: x.key || '', model: x.model || '',
+        keyless: !(x.key && String(x.key).trim()), needKey: !!(x.key && String(x.key).trim()),
+        builtin: false, badge: '我的', idx: i
+      });
     });
-    list.push({ key: 'custom', name: '自定义 / 手动输入', badge: '编辑', base: '', keyName: '', model: '' });
     return list;
   }
-  function findChannelKeyByBase(base) {
-    if (!base) return '';
-    var norm = String(base).replace(/\/+$/, '');
-    var hit = collectChannels().filter(function (c) { return c.base && String(c.base).replace(/\/+$/, '') === norm; })[0];
-    return hit ? hit.key : 'custom';
+  // 同步 cfg.upstreams：默认把全部渠道写入；启用由 keyless 或 key 决定（不再手动单选）
+  function syncUpstreams() {
+    var catalog = buildChannelCatalog();
+    // 保留用户已填的 key（按 id 索引）
+    var saved = {};
+    (cfg.upstreams || []).forEach(function (u) { saved[u.id] = u; });
+    var ups = catalog.map(function (c) {
+      var old = saved[c.id] || {};
+      var key = (c.key !== undefined ? c.key : (old.key || ''));
+      if (c.id === activeChannelKey && $('#cfgUpstreamKey')) key = $('#cfgUpstreamKey').value.trim() || key;
+      var base = c.base || old.base || '';
+      var model = c.model || old.model || '';
+      if (c.id === activeChannelKey && $('#cfgUpstreamBase')) base = $('#cfgUpstreamBase').value.trim().replace(/\/+$/, '') || base;
+      if (c.id === activeChannelKey && $('#cfgUpstreamModel')) model = $('#cfgUpstreamModel').value.trim() || model;
+      return {
+        id: c.id, name: c.name, base: base, key: key, model: model,
+        keyless: c.keyless, needKey: c.needKey, builtin: !!c.builtin,
+        enabled: c.keyless || !!(key && String(key).trim())
+      };
+    });
+    cfg.upstreams = ups;
+    cfg.channel = 'pool'; // 全渠道池模式
+    return ups;
   }
+  function isEnabled(u) { return u.keyless || !!(u.key && String(u.key).trim()); }
+
   function renderChannels() {
     var box = $('#channelList');
     if (!box) return;
-    var cur = cfg.channel || 'mcloud';
-    var channels = collectChannels();
-    box.innerHTML = channels.map(function (c) {
-      var isCur = (c.key === 'mcloud' && cur === 'mcloud') || (c.key !== 'mcloud' && cur === 'custom' && activeChannelKey === c.key);
-      var sub = c.mcloud ? '内置免费模型' : (c.base || '手动填写地址与模型');
-      return '<button class="chan-card' + (isCur ? ' selected' : '') + '" type="button" data-chkey="' + esc(c.key) + '">'
+    var catalog = buildChannelCatalog();
+    var saved = {};
+    (cfg.upstreams || []).forEach(function (u) { saved[u.id] = u; });
+    box.innerHTML = catalog.map(function (c) {
+      var u = saved[c.id] || c;
+      var key = u.key || '';
+      var enabled = isEnabled(u);
+      var sub = (c.needKey ? (key ? '密钥已配置' : '未填密钥（暂不启用）') : '免密钥 · 已启用') + ' · ' + (c.base || '');
+      var badge = enabled ? '已启用' : '待配置';
+      return '<button class="chan-card' + (enabled ? ' enabled' : '') + (c.id === activeChannelKey ? ' selected' : '') + '" type="button" data-chkey="' + esc(c.id) + '">'
         + '<span class="cc-name">' + esc(c.name) + '</span>'
-        + '<span class="cc-badge">' + esc(c.badge) + '</span>'
+        + '<span class="cc-badge' + (enabled ? ' on' : '') + '">' + badge + '</span>'
         + '<span class="cc-sub">' + esc(sub) + '</span></button>';
     }).join('');
     $$('#channelList .chan-card').forEach(function (b) {
       b.addEventListener('click', function () { pickChannel(b.dataset.chkey); });
     });
-    // 若当前是 custom 且已记录 activeChannelKey，回填编辑区
-    if (cur === 'custom' && activeChannelKey) {
-      var hit = channels.filter(function (c) { return c.key === activeChannelKey; })[0];
-      if (hit) fillChannelFields(hit);
-    } else if (cur === 'mcloud') {
-      $('#customChanFields').style.display = 'none';
+    // 回填编辑区（选中的渠道或第一个需 Key 的渠道）
+    if (activeChannelKey) {
+      var hit = catalog.filter(function (c) { return c.id === activeChannelKey; })[0];
+      if (hit) fillChannelFields(hit, (saved[hit.id] || {}).key);
     }
   }
-  function fillChannelFields(c) {
-    $('#customChanFields').style.display = '';
-    $('#chanEditTitle').textContent = '编辑：' + (c.name || '自定义上游');
+  function fillChannelFields(c, key) {
+    var fs = $('#customChanFields');
+    if (!fs) return;
+    fs.style.display = '';
+    $('#chanEditTitle').textContent = '编辑：' + (c.name || '自定义上游') + (c.needKey ? '（需 Key）' : '（免 Key）');
     $('#cfgUpstreamBase').value = c.base || '';
-    $('#cfgUpstreamKey').value = c.keyName || '';
+    $('#cfgUpstreamKey').value = key || '';
     $('#cfgUpstreamModel').value = c.model || '';
     $('#channelResult').innerHTML = '';
   }
   function pickChannel(key) {
-    var channels = collectChannels();
-    var c = channels.filter(function (x) { return x.key === key; })[0];
-    if (!c) return;
     activeChannelKey = key;
-    if (c.mcloud) {
-      chosenChannel = 'mcloud';
-      cfg.channel = 'mcloud';
-      $('#customChanFields').style.display = 'none';
-      if (hasNative) N.saveConfig(JSON.stringify(cfg));
-      toast('已切回中国移动云盘', 'ok');
-    } else {
-      chosenChannel = 'custom';
-      cfg.channel = 'custom';
-      fillChannelFields(c);
-      toast('已选 ' + c.name + ' · 可测试后点「启用此通道」', 'ok');
-    }
+    var c = buildChannelCatalog().filter(function (x) { return x.id === key; })[0];
+    if (!c) return;
+    var saved = {};
+    (cfg.upstreams || []).forEach(function (u) { saved[u.id] = u; });
+    fillChannelFields(c, (saved[key] || {}).key);
     renderChannels();
   }
   function currentChannelFields() {
@@ -771,80 +824,86 @@
       model: $('#cfgUpstreamModel').value.trim()
     };
   }
+  function savePool() {
+    syncUpstreams();
+    if (hasNative) N.saveConfig(JSON.stringify(cfg)); // 内部重启代理
+    renderChannels();
+    refreshStatus();
+    return cfg.upstreams;
+  }
   function applyChannel() {
+    if (!activeChannelKey) { $('#channelResult').innerHTML = '<span class="ui-bad">请先选一个渠道</span>'; return; }
     var f = currentChannelFields();
     if (!f.base) { $('#channelResult').innerHTML = '<span class="ui-bad">请先填上游地址</span>'; return; }
-    cfg.channel = 'custom';
-    cfg.upstreamBase = f.base;
-    cfg.upstreamKey = f.keyName;
-    cfg.upstreamModel = f.model;
-    if (hasNative) {
-      N.saveConfig(JSON.stringify(cfg));
-      N.restartProxy();
-    }
-    $('#channelResult').innerHTML = '<span class="ui-ok">✓ 已启用并重启代理</span><span class="ui-meta">等 1-2 秒后点「健康检查」验证真实连通</span>';
-    refreshStatus();
+    // 把编辑区内容写回对应渠道（含 Key），保存整个池
+    (cfg.upstreams || []).forEach(function (u) {
+      if (u.id === activeChannelKey) { u.base = f.base; u.key = f.keyName; u.model = f.model; }
+    });
+    savePool();
+    var on = isEnabled((cfg.upstreams || []).filter(function (u) { return u.id === activeChannelKey; })[0] || {});
+    $('#channelResult').innerHTML = on
+      ? '<span class="ui-ok">✓ 已启用全部渠道（含本渠道，按密钥自动判定）</span><span class="ui-meta">点「测试此通道」验证，或回控制台点「健康检查」</span>'
+      : '<span class="ui-bad">需 Key 渠道未填密钥，暂未启用</span><span class="ui-meta">填好 Key 再点「保存全部渠道」</span>';
   }
   $('#applyChannel').addEventListener('click', applyChannel);
   $('#testChannel').addEventListener('click', function () {
+    if (!activeChannelKey) { $('#channelResult').innerHTML = '<span class="ui-bad">请先选一个渠道</span>'; return; }
     var f = currentChannelFields();
     if (!f.base) { $('#channelResult').innerHTML = '<span class="ui-bad">请先填上游地址</span>'; return; }
-    // 先保存到配置并重启，再等待端口就绪后测试，避免"重启后立即测"的竞态
-    cfg.channel = 'custom';
-    cfg.upstreamBase = f.base;
-    cfg.upstreamKey = f.keyName;
-    cfg.upstreamModel = f.model;
-    if (hasNative) N.saveConfig(JSON.stringify(cfg));
-    $('#channelResult').innerHTML = '正在保存并等待代理就绪…';
+    // 写入本渠道并保存整个池（含 Key），生成的测试 model 带渠道前缀精确路由
+    (cfg.upstreams || []).forEach(function (u) {
+      if (u.id === activeChannelKey) { u.base = f.base; u.key = f.keyName; u.model = f.model; }
+    });
+    syncUpstreams();
+    var testModelId = activeChannelKey + '::' + f.model;
+    if (hasNative) N.saveConfig(JSON.stringify(cfg), testModelId); // 第二参=本次测试目标 model
+    $('#channelResult').innerHTML = '正在保存并测试连通性（等待代理就绪）…';
     var doTest = function () {
-      $('#channelResult').innerHTML = '正在测试连通性…';
       var id = cbOnce(function (r) {
         if (r && r.ok) $('#channelResult').innerHTML = '<span class="ui-ok">✓ 连通正常</span> · ' + esc(r.latencyMs) + 'ms<br><span class="ui-meta">' + esc((r.reply || '').slice(0, 120)) + '</span>';
         else $('#channelResult').innerHTML = '<span class="ui-bad">✗ 失败</span> · ' + esc((r && r.message) || '未知错误');
       });
-      if (hasNative) {
-        if (typeof N.isRunning === 'function' && !N.isRunning()) { setTimeout(doTest, 600); return; }
-        N.testModel(id);
-      } else $('#channelResult').innerHTML = '<span class="ui-meta">预览模式：真机上会实测</span>';
+      if (hasNative) N.testModel(id); // 原生等待端口就绪；测试目标由 saveConfig 第二参写入
+      else $('#channelResult').innerHTML = '<span class="ui-meta">预览模式：真机上会实测</span>';
     };
-    setTimeout(doTest, hasNative ? 1300 : 0); // 等重启完成
+    setTimeout(doTest, hasNative ? 400 : 0);
   });
 
   /* ---------- 模型源向导 ---------- */
   // 手机直连免费池：纯云端 OpenAI 兼容接口，App 手机直连，无需电脑/登录/Key。
   // probe 为 /models 探针地址（经本地网关代理探测延迟与可用性，规避 WebView 跨域）。
   var DIRECT_SOURCES = [
-    { name: 'Kilo 免费池', badge: '免登录 · 自动路由', badgeKey: false,
+    { id: 'kilo', name: 'Kilo 免费池', badge: '免登录 · 自动路由', badgeKey: false,
       desc: 'Kilo Code 公共免费池，OpenRouter 兼容，无需 Key。kilo-auto/free 自动挑可用免费模型；也可指定 baidu/ernie-5.5-flash-preview:free 等。偶发 429 稍后重试即可。',
       meta: 'base: https://api.kilo.ai/api/openrouter/ · 模型: kilo-auto/free',
       cmd: 'https://api.kilo.ai/api/openrouter/',
       probe: 'https://api.kilo.ai/api/openrouter/models',
       apply: { base: 'https://api.kilo.ai/api/openrouter/', key: '', model: 'kilo-auto/free' } },
-    { name: 'LLM7', badge: '免登录 · 每日约60次', badgeKey: false,
+    { id: 'llm7', name: 'LLM7', badge: '免登录 · 每日约60次', badgeKey: false,
       desc: 'llm7.io 匿名公共接口，无需 Key，免费模型多（实测 92 个）。model 填 default 即自动路由。适合轻量日常调用。',
       meta: 'base: https://api.llm7.io/v1 · 模型: default',
       cmd: 'https://api.llm7.io/v1',
       probe: 'https://api.llm7.io/v1/models',
       apply: { base: 'https://api.llm7.io/v1', key: '', model: 'default' } },
-    { name: 'OVHcloud AI', badge: '免登录 · 公共端点', badgeKey: false,
+    { id: 'ovh', name: 'OVHcloud AI', badge: '免登录 · 公共端点', badgeKey: false,
       desc: 'OVHcloud 公共 AI Endpoints，无需 Key，含 gpt-oss / Llama / Qwen 等（实测 33 个）。无 SLA，高峰可能限流。',
       meta: 'base: https://oai.endpoints.kepler.ai.cloud.ovh.net/v1 · 模型: gpt-oss-120b',
       cmd: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1',
       probe: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/models',
       apply: { base: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1', key: '', model: 'gpt-oss-120b' } },
-    { name: 'BlockRun', badge: '免登录 · NVIDIA 池', badgeKey: false,
+    { id: 'blockrun', name: 'BlockRun', badge: '免登录 · NVIDIA 池', badgeKey: false,
       desc: 'NVIDIA 托管的 billing=free 公共模型池，无需 Key，Nemotron / Cohere 等（实测 126 个）。',
       meta: 'base: https://blockrun.ai/api/v1 · 模型: nvidia/nemotron-3.5-lightning',
       cmd: 'https://blockrun.ai/api/v1',
       probe: 'https://blockrun.ai/api/v1/models',
       apply: { base: 'https://blockrun.ai/api/v1', key: '', model: 'nvidia/nemotron-3.5-lightning' } },
-    { name: 'OpenCode Zen', badge: '免登录 · 匿名额度', badgeKey: false,
+    { id: 'opencode', name: 'OpenCode Zen', badge: '免登录 · 匿名额度', badgeKey: false,
       desc: 'OpenCode Zen 免费模型（实测 108 个），无需 Key。注：部分地区不可用，若探测失败请换其它池。',
       meta: 'base: https://opencode.ai/zen/v1 · 模型: beam-free',
       cmd: 'https://opencode.ai/zen/v1',
       probe: 'https://opencode.ai/zen/v1/models',
       apply: { base: 'https://opencode.ai/zen/v1', key: '', model: 'beam-free' } },
-    { name: 'Pollinations', badge: '免登录 · 极简', badgeKey: false,
+    { id: 'pollinations', name: 'Pollinations', badge: '免登录 · 极简', badgeKey: false,
       desc: 'Pollinations 匿名 OpenAI 兼容通道，无需 Key。模型少但稳定，适合兜底。',
       meta: 'base: https://text.pollinations.ai/openai · 模型: openai',
       cmd: 'https://text.pollinations.ai/openai',
@@ -853,23 +912,23 @@
   ];
   // 需免费 Key 的国内直连池（手机号注册即可，比境外免 Key 池更适合国内手机）
   var CN_KEY_SOURCES = [
-    { name: 'ModelScope 魔搭', badge: '免费 Key · 国内直连', badgeKey: true,
+    { id: 'modelscope', name: 'ModelScope 魔搭', badge: '免费 Key · 国内直连', badgeKey: true,
       desc: '阿里魔搭社区推理 API，手机号实名注册后拿免费 Key。国内直连速度快，模型丰富（DeepSeek/Qwen/GLM 等）。/models 免鉴权可测。',
       meta: 'base: https://api-inference.modelscope.cn/v1 · 需 Key',
       cmd: 'https://modelscope.cn/my/myaccesstoken',
       probe: 'https://api-inference.modelscope.cn/v1/models',
       apply: { base: 'https://api-inference.modelscope.cn/v1', key: '', model: 'deepseek-ai/DeepSeek-V4-Flash-0731' } },
-    { name: '智谱 GLM Flash', badge: '永久免费 · 国内直连', badgeKey: true,
+    { id: 'zhipu', name: '智谱 GLM Flash', badge: '永久免费 · 国内直连', badgeKey: true,
       desc: '智谱开放平台 GLM-4.7-Flash / GLM-4-Flash 永久免费，手机号注册拿 Key，国内直连。中文能力强。',
       meta: 'base: https://open.bigmodel.cn/api/paas/v4/ · 需 Key',
       cmd: 'https://open.bigmodel.cn/usercenter/apikeys',
       apply: { base: 'https://open.bigmodel.cn/api/paas/v4', key: '', model: 'glm-4.7-flash' } },
-    { name: '硅基流动', badge: '免费额度 · 国内直连', badgeKey: true,
+    { id: 'siliconflow', name: '硅基流动', badge: '免费额度 · 国内直连', badgeKey: true,
       desc: 'SiliconFlow 聚合多家开源模型，新用户送额度，部分小模型长期免费。手机号注册拿 Key，国内直连。',
       meta: 'base: https://api.siliconflow.cn/v1 · 需 Key',
       cmd: 'https://cloud.siliconflow.cn/account/ak',
       apply: { base: 'https://api.siliconflow.cn/v1', key: '', model: 'Qwen/Qwen2.5-7B-Instruct' } },
-    { name: '阿里百炼', badge: '免费额度 · 国内直连', badgeKey: true,
+    { id: 'bailian', name: '阿里百炼', badge: '免费额度 · 国内直连', badgeKey: true,
       desc: '阿里云百炼 OpenAI 兼容模式，每模型送 100 万 token（90 天）。需注册拿 Key，国内直连。',
       meta: 'base: https://dashscope.aliyuncs.com/compatible-mode/v1 · 需 Key',
       cmd: 'https://bailian.console.aliyun.com',
@@ -877,11 +936,11 @@
   ];
   // 境外免费 Key 池（网络条件好时可用）
   var OFFICIAL_SOURCES = [
-    { name: 'GitHub Models', badge: '免费 Key', badgeKey: true, desc: 'GPT-4o / Llama / DeepSeek 等，生成 GitHub Token 即可调用，官方稳定。需能访问 GitHub。', meta: 'base_url: https://models.github.ai/v1', cmd: 'https://github.com/settings/tokens',
+    { id: 'github', name: 'GitHub Models', badge: '免费 Key', badgeKey: true, desc: 'GPT-4o / Llama / DeepSeek 等，生成 GitHub Token 即可调用，官方稳定。需能访问 GitHub。', meta: 'base_url: https://models.github.ai/v1', cmd: 'https://github.com/settings/tokens',
       apply: { base: 'https://models.github.ai/v1', key: '', model: 'openai/gpt-4o' } },
-    { name: 'Groq', badge: '免费 Key', badgeKey: true, desc: 'Llama / GPT-OSS 等高速推理，免费额度充足。需能访问境外。', meta: 'base_url: https://api.groq.com/openai/v1', cmd: 'https://console.groq.com/keys',
+    { id: 'groq', name: 'Groq', badge: '免费 Key', badgeKey: true, desc: 'Llama / GPT-OSS 等高速推理，免费额度充足。需能访问境外。', meta: 'base_url: https://api.groq.com/openai/v1', cmd: 'https://console.groq.com/keys',
       apply: { base: 'https://api.groq.com/openai/v1', key: '', model: 'llama-3.3-70b-versatile' } },
-    { name: 'Cerebras', badge: '免费 Key', badgeKey: true, desc: '超高速 Llama / Qwen，免费层可用。需能访问境外。', meta: 'base_url: https://api.cerebras.ai/v1', cmd: 'https://cloud.cerebras.ai',
+    { id: 'cerebras', name: 'Cerebras', badge: '免费 Key', badgeKey: true, desc: '超高速 Llama / Qwen，免费层可用。需能访问境外。', meta: 'base_url: https://api.cerebras.ai/v1', cmd: 'https://cloud.cerebras.ai',
       apply: { base: 'https://api.cerebras.ai/v1', key: '', model: 'llama-3.3-70b' } }
   ];
   function srcCard(x, idx, probe, prefix) {

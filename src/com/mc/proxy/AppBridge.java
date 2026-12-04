@@ -96,6 +96,13 @@ public class AppBridge {
         } catch (Exception e) { return false; }
     }
 
+    /** 保存配置并可指定下一次「测试此通道」要用的 model（全渠道池精确路由用）。 */
+    @JavascriptInterface
+    public boolean saveConfig(String json, String testModelId) {
+        Core.pendingTestModel = (testModelId == null) ? "" : testModelId.trim();
+        return saveConfig(json);
+    }
+
     @JavascriptInterface
     public boolean resetConfig() {
         try {
@@ -114,7 +121,13 @@ public class AppBridge {
     @JavascriptInterface
     public boolean writeToken(String raw) {
         boolean ok = Core.writeToken(raw);
-        if (ok) Core.scheduleUserIdAutoFill();
+        if (ok) {
+            // 【修复 userId 不一致】写入令牌后立即用令牌校验/校正 userId（异步，不卡 UI），并保留轮询兜底
+            pool.execute(new Runnable() {
+                public void run() { try { Core.resolveUserIdDirect(); } catch (Throwable ignored) {} }
+            });
+            Core.scheduleUserIdAutoFill();
+        }
         if (ok && Core.isRunning()) Core.restart();
         return ok;
     }

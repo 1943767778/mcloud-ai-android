@@ -70,6 +70,9 @@ function loadConfig() {
     visibleModels: Array.isArray(f.visibleModels) ? f.visibleModels : null,
     // 模型分区：[{name, short, enabled, models:[{id, alias?, enabled?}]}]
     groups: Array.isArray(f.groups) ? f.groups : [],
+    // 【全渠道池】每个渠道是独立的 OpenAI 兼容上游；enabled 由是否配 Key / 是否免 Key 决定。
+    // [{id, name, base, key, model, keyless, enabled, builtin}]
+    upstreams: Array.isArray(f.upstreams) ? f.upstreams : [],
   };
 }
 
@@ -113,28 +116,44 @@ function persistConfig(patch) {
   }
 }
 let userIdLookup = null;
+let userIdChecked = false; // 本轮进程是否已用令牌校验过 userId（避免每次对话都发网络请求）
 async function ensureUserId() {
-  if (CFG.userId || !CFG.authorization) return CFG.userId;
+  if (!CFG.authorization) return CFG.userId;
+  // 【修复 userId 不一致】不再只在 userId 为空时才解析令牌。
+  // 只要配置了令牌，就以令牌解析出的 userDomainId 为准校验 config 里的 userId：
+  // 不一致（含手填的错误值）一律校正为令牌值，避免上游报「userId 与令牌不一致」。
+  // 校验每进程只做一次，失败不缓存，下次调用可重试。
+  if (userIdChecked) return CFG.userId;
   if (userIdLookup) return userIdLookup;
   userIdLookup = (async () => {
     try {
       const id = await fetchUserIdFromToken(CFG.authorization);
       if (id) {
-        CFG.userId = id;
-        persistConfig({ userId: id });
-        console.log('[config] 已自动补全 userId =', id);
+        if (id !== CFG.userId) {
+          console.warn('[config] userId 与令牌不一致，已按令牌校正:', CFG.userId || '(空)', '->', id);
+          CFG.userId = id;
+          persistConfig({ userId: id });
+        } else {
+          console.log('[config] userId 校验通过 =', id);
+        }
+        userIdChecked = true;
       } else {
-        console.warn('[config] 未能从令牌换到 userId');
+        console.warn('[config] 未能从令牌解析 userId（保留配置值，稍后重试）');
       }
-      return id;
+      return CFG.userId;
     } catch (e) {
-      console.warn('[config] userId 自动获取失败:', e.message);
-      return '';
+      console.warn('[config] userId 校验失败:', e.message);
+      return CFG.userId;
     } finally {
       userIdLookup = null;
     }
   })();
   return userIdLookup;
+}
+
+// 全渠道池模式：channel 非 mcloud/custom 且池里有启用渠道
+function isPoolMode() {
+  return CFG.channel !== 'custom' && CFG.channel !== 'mcloud' && activeUpstreams().length > 0;
 }
 
 // ---------- 综合诊断：真实探测上游，不再只看配置回显 ----------
@@ -144,8 +163,8 @@ async function diagnose() {
   const push = (c) => { out.checks.push(c); if (c.ok === false) out.ok = false; };
 
   // (1) userId 一致性：以令牌解析出的 userDomainId 为准，不一致则自动校正
-  if (CFG.channel === 'custom') {
-    push({ name: 'userId', ok: true, skip: true, msg: '自定义上游不校验中国移动 userId' });
+  if (CFG.channel === 'custom' || isPoolMode()) {
+    push({ name: 'userId', ok: true, skip: true, msg: '外部渠道不校验中国移动 userId' });
   } else if (!CFG.authorization) {
     push({ name: 'userId', ok: false, msg: '未配置令牌' });
   } else {
@@ -166,7 +185,23 @@ async function diagnose() {
   // (2) 模型列表：真实拉取，数量 > 0 才算通过
   let modelCount = 0;
   try {
-    if (CFG.channel === 'custom') {
+    if (isPoolMode()) {
+      const pools = activeUpstreams();
+      const per = await Promise.all(pools.map(async (u) => {
+        try {
+          const h = u.key ? { authorization: 'Bearer ' + u.key } : {};
+          const r = await fetch(u.base.replace(/\/+$/, '') + '/models', { headers: h, signal: AbortSignal.timeout(12000) });
+          const j = await r.json().catch(() => ({}));
+          const arr = Array.isArray(j) ? j : (j.data || j.models || []);
+          return { id: u.id, ok: r.ok && arr.length > 0, n: arr.length };
+        } catch (e) { return { id: u.id, ok: false, n: 0, err: e.message }; }
+      }));
+      modelCount = per.reduce((s, x) => s + x.n, 0);
+      const okCount = per.filter((x) => x.ok).length;
+      push({ name: 'models', ok: okCount > 0, count: modelCount,
+        msg: okCount + '/' + pools.length + ' 个渠道可用，共 ' + modelCount + ' 个模型'
+          + (per.filter((x) => !x.ok).length ? ' · 失败: ' + per.filter((x) => !x.ok).map((x) => x.id).join(',') : '') });
+    } else if (CFG.channel === 'custom') {
       if (!CFG.upstreamBase) push({ name: 'models', ok: false, msg: '未配置上游地址' });
       else {
         const h = CFG.upstreamKey ? { authorization: 'Bearer ' + CFG.upstreamKey } : {};
@@ -190,14 +225,19 @@ async function diagnose() {
 
   // (3) 真实对话：走完整网关链路（经本机 /v1/chat/completions），拿到正文才算通过
   try {
-    const testModel = CFG.channel === 'custom' ? (CFG.upstreamModel || '') : CFG.model;
+    let testModel = CFG.channel === 'custom' ? (CFG.upstreamModel || '') : CFG.model;
+    if (isPoolMode()) {
+      const first = activeUpstreams()[0];
+      testModel = first.id + '::' + (first.model || ''); // 带渠道前缀精确路由
+    }
     const r = await fetch('http://127.0.0.1:' + CFG.port + '/v1/chat/completions', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ model: testModel, messages: [{ role: 'user', content: '只回复两个字：正常' }], stream: false }),
       signal: AbortSignal.timeout(30000),
     });
     const j = await r.json().catch(() => ({}));
-    const msg = j && j.choices && j.choices[0] && (j.choices[0].message || {});
+    const firstChoice = j && j.choices && j.choices[0];
+    const msg = (firstChoice && firstChoice.message) || {};
     let txt = String(msg.content || msg.reasoning || '').trim();
     // 有些上游/本地网关把错误塞进正文（如「[上游错误] 鉴权失败」），必须识别，不能误判成功
     const errMark = /\[上游错误\]|鉴权失败|authentication|invalid.*token|invalid.*key|overload|rate.?limit|error\b|错误|失败/i;
@@ -630,18 +670,51 @@ function readBody(req) {
 }
 
 /** 自定义上游：把 OpenAI 兼容请求原样透传，SSE 逐字节转发，支持客户端中断(abort)。 */
-async function relayToUpstream(req, res, body) {
-  if (!CFG.upstreamBase) return bad(res, 400, '未配置上游地址（upstreamBase）', 'invalid_request_error');
-  const url = CFG.upstreamBase.replace(/\/+$/, '') + '/chat/completions';
+// ---------- 全渠道池：按密钥自动决定是否启用 ----------
+// 启用规则（用户要求）：免 Key 渠道直接启用；配了 Key 的渠道也启用；两者都同时在线。
+function upstreamActive(u) {
+  if (!u || !u.base) return false;
+  if (u.enabled === false) return false;          // 用户显式停用
+  if (u.keyless) return true;                      // 免 Key 池：直接启用
+  return !!(u.key && String(u.key).trim());        // 需 Key 池：配了 Key 才启用
+}
+function activeUpstreams() {
+  return (CFG.upstreams || []).filter(upstreamActive);
+}
+function findUpstream(id) {
+  if (!id) return null;
+  if (id === 'mcloud') return { id: 'mcloud', builtin: true, name: '中国移动云盘' };
+  return (CFG.upstreams || []).find((u) => u.id === id) || null;
+}
+// 解析 "渠道id::真实模型名"；无前缀返回 null（走默认 / 中国移动）
+function parseRoutedModel(model) {
+  const s = String(model || '');
+  const i = s.indexOf('::');
+  if (i <= 0) return null;
+  const id = s.slice(0, i);
+  const realModel = s.slice(i + 2);
+  const u = findUpstream(id);
+  return u ? { id, upstream: u, model: realModel } : null;
+}
+
+async function relayToUpstream(req, res, body, target, forcedModel) {
+  const base = target ? target.base : CFG.upstreamBase;
+  const key = target ? target.key : CFG.upstreamKey;
+  const defaultModel = target ? target.model : CFG.upstreamModel;
+  if (!base) return bad(res, 400, '未配置上游地址（upstreamBase）', 'invalid_request_error');
+  const url = base.replace(/\/+$/, '') + '/chat/completions';
   const ac = new AbortController();
   // 客户端断开（含 App 点停止）时立即中止上游请求，避免浪费额度
   req.on('close', () => { try { ac.abort(); } catch {} });
   const headers = { 'content-type': 'application/json' };
-  if (CFG.upstreamKey) headers.authorization = 'Bearer ' + CFG.upstreamKey;
+  if (key) headers.authorization = 'Bearer ' + key;
   // 若请求没带 model 或带的是中国移动默认模型，替换为上游模型
   const payload = { ...body };
-  if (!payload.model || /^(huoshan_|blian_|vlm_|moma_)/.test(String(payload.model)) || payload.model === 'mcloud') {
-    if (CFG.upstreamModel) payload.model = CFG.upstreamModel;
+  const wanted = forcedModel || payload.model;
+  if (!wanted || /^(huoshan_|blian_|vlm_|moma_)/.test(String(wanted)) || wanted === 'mcloud') {
+    if (defaultModel) payload.model = defaultModel;
+  } else {
+    payload.model = wanted; // 路由来的真实模型名（如 kilo-auto/free）直接用
   }
   let upstream;
   try {
@@ -3733,6 +3806,8 @@ const server = http.createServer(async (req, res) => {
         model: CFG.model,
         channel: CFG.channel,
         upstreamBase: CFG.upstreamBase,
+        poolMode: isPoolMode(),
+        activeChannels: activeUpstreams().map((x) => ({ id: x.id, name: x.name || x.id, keyless: !!x.keyless })),
         models: CFG.channel === 'custom' ? [] : MODELS.map((m) => m.code),
       };
       if (u.searchParams.get('deep') === '1') {
@@ -3905,6 +3980,36 @@ document.getElementById('s').onclick=async()=>{
     }
 
     if (p === '/v1/models' || p === '/models') {
+      // 【全渠道池】聚合所有启用渠道的模型，id 带 "渠道id::" 前缀，owned_by = 渠道名
+      if (CFG.channel !== 'custom' && CFG.channel !== 'mcloud' && activeUpstreams().length) {
+        const pools = activeUpstreams();
+        const chunks = await Promise.all(pools.map(async (u) => {
+          try {
+            const h = u.key ? { authorization: 'Bearer ' + u.key } : {};
+            const r = await fetch(u.base.replace(/\/+$/, '') + '/models', { headers: h, signal: AbortSignal.timeout(12000) });
+            if (!r.ok) return [];
+            const j = await r.json();
+            const arr = Array.isArray(j) ? j : (j.data || j.models || []);
+            return arr.map((m) => ({
+              id: u.id + '::' + m.id,
+              object: 'model',
+              owned_by: u.name || u.id,
+              display_name: (u.name || u.id) + ' · ' + (m.id),
+              channel: u.id,
+            }));
+          } catch (e) {
+            console.warn('[pool] 渠道 ' + u.id + ' 模型列表拉取失败:', e.message);
+            return [];
+          }
+        }));
+        let data = chunks.flat();
+        if (Array.isArray(CFG.visibleModels)) {
+          const picked = new Set(CFG.visibleModels.map((x) => String(x).toLowerCase()));
+          data = data.filter((m) => picked.has(String(m.id || '').toLowerCase())
+            || picked.has(String(m.channel || '').toLowerCase()));
+        }
+        return json(res, 200, { object: 'list', data, source: 'pool', channels: pools.map((u) => u.id) });
+      }
       // 自定义通道：从上游 /models 拉取，失败返回空列表（让前端显示手动输入的模型）
       if (CFG.channel === 'custom') {
         if (!CFG.upstreamBase) return json(res, 200, { object: 'list', data: [], source: 'custom', error: '未配置上游地址' });
@@ -4077,8 +4182,20 @@ document.getElementById('s').onclick=async()=>{
 
     if ((p === '/v1/chat/completions' || p === '/chat/completions') && req.method === 'POST') {
       const body = await readBody(req);
+      // 【全渠道池】model 带 "渠道id::真实模型" 前缀 → 精确路由到该上游（自动绕过中国移动逻辑）
+      const routed = parseRoutedModel(body.model);
+      if (routed && routed.upstream && routed.id !== 'mcloud') {
+        if (!upstreamActive(routed.upstream)) return bad(res, 400, '渠道 ' + routed.id + ' 未启用（需配置 Key 或已停用）', 'invalid_request_error');
+        return await relayToUpstream(req, res, body, routed.upstream, routed.model);
+      }
       // 自定义通道：完全透传到外部 OpenAI 兼容上游（zerotoken/g4f 等），跳过中国移动逻辑
       if (CFG.channel === 'custom') return await relayToUpstream(req, res, body);
+      // 【全渠道池】未指定渠道且配置了上游池：用第一个启用的渠道作为默认（按密钥自动决定）
+      if (CFG.channel !== 'custom' && CFG.channel !== 'mcloud' && activeUpstreams().length) {
+        const first = activeUpstreams()[0];
+        console.log('[pool] 未指定渠道，默认路由到', first.id);
+        return await relayToUpstream(req, res, body, first, body.model);
+      }
       if (!CFG.userId) await ensureUserId();
       let messages = body.messages || (body.prompt ? [{ role: 'user', content: body.prompt }] : []);
       if (!messages.length) return bad(res, 400, 'messages is required');
