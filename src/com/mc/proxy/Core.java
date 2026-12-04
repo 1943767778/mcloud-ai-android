@@ -249,43 +249,32 @@ public final class Core {
         return sb.toString();
     }
 
-    /** 原生通道校验/补全 userId：以令牌解析出的 userDomainId 为唯一准绳。
-     *  【修复 userId 不一致】不再只在 userId 为空时才解析——手填的错误 userId 一律按令牌校正。 */
+    /** 原生通道补全 userId —— 回退到 v2.6.1 行为。
+     *  【关键】已有 userId 一律直接返回，绝不解析、绝不校正、绝不重启。
+     *  v2.9.0~v3.1.0 曾做"按令牌精确校正为 9112"，与 Node 层/轮询互相覆盖，导致无限重启；
+     *  且上游从 token 解析出的 userId 本就是精度丢失的 9000，精确值反而报"不一致"。
+     *  现在：只在 userId 为空时解析一次并写回；之后稳定不变。 */
     public static synchronized String resolveUserIdDirect() {
         JSONObject c = config();
         String uid = c.optString("userId", "");
+        if (!uid.isEmpty()) return uid;   // 已有值直接返回，不校验、不校正
         String auth = c.optString("authorization", "");
-        if (auth.isEmpty()) return uid;
+        if (auth.isEmpty()) return "";
         try {
             String body = postJson("https://user-njs.yun.139.com/user/getUser", c, null, false, "{}");
-            // 【修复 userId 精度】19 位 userDomainId 必须当字符串抠出。
-            // 优先用文本正则（与 server.mjs extractUserIdFromText 一致），绝不经过任何数字类型；
-            // optString 仅作结构兼容兜底。这样 native 与 Node 两端解析结果完全一致，不再互相覆盖。
-            String id = "";
-            java.util.regex.Matcher um = java.util.regex.Pattern
-                    .compile("\"userDomainId\"\\s*:\\s*\"?([0-9]{10,25})\"?").matcher(body);
-            if (um.find()) id = um.group(1);
-            if (id.isEmpty()) {
-                try {
-                    JSONObject j = new JSONObject(body);
-                    JSONObject data = j.optJSONObject("data");
-                    id = data != null ? data.optString("userDomainId", "") : "";
-                    if (id.isEmpty()) id = j.optString("userDomainId", "");
-                } catch (Exception ignored) {}
-            }
+            JSONObject j = new JSONObject(body);
+            JSONObject data = j.optJSONObject("data");
+            String id = data != null ? data.optString("userDomainId", "") : "";
+            if (id.isEmpty()) id = j.optString("userDomainId", "");
             if (!id.isEmpty()) {
-                if (!id.equals(uid)) {
-                    log("[userId] 与令牌不一致，按令牌校正: " + (uid.isEmpty() ? "(空)" : uid) + " -> " + id);
-                    JSONObject o = config();
-                    o.put("userId", id);
-                    persistUid(id);
-                    saveConfig(o);
-                    if (isRunning()) restart();
-                }
-                return id;
+                JSONObject o = config();
+                o.put("userId", id);
+                persistUid(id);
+                saveConfig(o);
+                if (isRunning()) restart();
+                log("[userId] 已自动补全 = " + id);
             }
-            // 令牌解析失败：返回空串表示"未确认"，让轮询/调用方稍后重试（不清空已有配置）
-            return "";
+            return id;
         } catch (Exception e) {
             log("[userId] 原生通道获取失败: " + e.getMessage());
             return "";

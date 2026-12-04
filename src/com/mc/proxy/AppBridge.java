@@ -122,10 +122,7 @@ public class AppBridge {
     public boolean writeToken(String raw) {
         boolean ok = Core.writeToken(raw);
         if (ok) {
-            // 【修复 userId 不一致】写入令牌后立即用令牌校验/校正 userId（异步，不卡 UI），并保留轮询兜底
-            pool.execute(new Runnable() {
-                public void run() { try { Core.resolveUserIdDirect(); } catch (Throwable ignored) {} }
-            });
+            // 【回退 v2.6.1】只靠轮询"缺 userId 时补一次"，不再写令牌后立即校正（那是无限重启源之一）
             Core.scheduleUserIdAutoFill();
         }
         if (ok && Core.isRunning()) Core.restart();

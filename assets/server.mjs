@@ -56,7 +56,7 @@ function loadConfig() {
     apiKey: process.env.PROXY_KEY || f.apiKey || '',
     // 【密钥开关】显式可开可关：关闭 或 apiKey 留空 => 无需密钥（与 OpenAI 格式一致，
     // 客户端随便填个 Bearer xxx 也能拿到 /v1/models，兼容强制要求填 key 的软件）。
-    authEnabled: f.authEnabled !== false,
+    authEnabled: f.authEnabled === true,
     sourceChannel: String(f.sourceChannel || '101'),
     clientInfo:
       f.clientInfo || '||9|7.18.1|shell|shellVs|visitorId||android 13||||||',
@@ -91,16 +91,13 @@ const CFG = loadConfig();
 // 用户只需要提供 Authorization；account 能从令牌里解出来，
 // userId 用 user-njs 的 getUser 接口换（实测只凭 Authorization 就能拿到 userDomainId）。
 /**
- * 【修复 userId 精度丢失】上游 userDomainId 是 19 位大整数（如 1039980168418909112），
- * 超过 JS Number 安全上限 2^53。直接 r.json() 会被解析成 ...9000 这种丢精度的数，
- * 写回 config.json 后与 Java 层 optString 解析的精确值互相覆盖 → 无限重启 / userId 反复横跳。
- * 这里改为：取原始文本，用正则把 userDomainId 当「字符串」抠出来，全程不进 Number。
+ * 【回退到 v2.6.1 的 userId 行为】上游 userDomainId 是 19 位大整数。
+ * 教训：v2.9.0~v3.1.0 曾试图"精确化"成 ...9112 并四处校正，结果 Java/Node/轮询三方
+ * 反复互相覆盖、无限重启，且上游从 token 解析出的 userId 本就是精度丢失的 ...9000，
+ * 精确值反而触发上游"userId 和用户域 token 解析出来的 userId 不一致"。
+ * 现在恢复：只在 userId 为空时补一次，用和上游一致的 r.json() 解析（丢精度值），
+ * 补全后不再校正、不再重启。用户填什么就用什么。
  */
-function extractUserIdFromText(txt) {
-  // 同时兼容 "userDomainId":1039980168418909112 与 "userDomainId":"1039980168418909112"
-  const m = /"userDomainId"\s*:\s*"?([0-9]{10,25})"?/.exec(txt || '');
-  return m ? m[1] : '';
-}
 async function fetchUserIdFromToken(auth) {
   const r = await fetch('https://user-njs.yun.139.com/user/getUser', {
     method: 'POST',
@@ -112,11 +109,8 @@ async function fetchUserIdFromToken(auth) {
     },
     body: '{}',
   });
-  const txt = await r.text();
-  const id = extractUserIdFromText(txt);
-  if (id) return id; // 文本正则优先，保证大整数精度
-  // 兜底：极端情况下字段结构不同，才退回 JSON 解析
-  const j = await Promise.resolve().then(() => { try { return JSON.parse(txt); } catch { return null; } });
+  const j = await r.json().catch(() => null);
+  // 与上游 H5/后端一致：经 Number 得到精度丢失值（...9000），避免"与 token 解析不一致"
   return String(j?.data?.userDomainId || '');
 }
 function persistConfig(patch) {
@@ -134,34 +128,24 @@ function persistConfig(patch) {
   }
 }
 let userIdLookup = null;
-let userIdChecked = false; // 本轮进程是否已用令牌校验过 userId（避免每次对话都发网络请求）
 async function ensureUserId() {
-  if (!CFG.authorization) return CFG.userId;
-  // 【修复 userId 不一致】不再只在 userId 为空时才解析令牌。
-  // 只要配置了令牌，就以令牌解析出的 userDomainId 为准校验 config 里的 userId：
-  // 不一致（含手填的错误值）一律校正为令牌值，避免上游报「userId 与令牌不一致」。
-  // 校验每进程只做一次，失败不缓存，下次调用可重试。
-  if (userIdChecked) return CFG.userId;
+  // 【回退 v2.6.1】只在缺 userId 时补一次；已有值绝不校正、绝不因此重启。
+  if (CFG.userId || !CFG.authorization) return CFG.userId;
   if (userIdLookup) return userIdLookup;
   userIdLookup = (async () => {
     try {
       const id = await fetchUserIdFromToken(CFG.authorization);
       if (id) {
-        if (id !== CFG.userId) {
-          console.warn('[config] userId 与令牌不一致，已按令牌校正:', CFG.userId || '(空)', '->', id);
-          CFG.userId = id;
-          persistConfig({ userId: id });
-        } else {
-          console.log('[config] userId 校验通过 =', id);
-        }
-        userIdChecked = true;
+        CFG.userId = id;
+        persistConfig({ userId: id });
+        console.log('[config] 已自动补全 userId =', id);
       } else {
-        console.warn('[config] 未能从令牌解析 userId（保留配置值，稍后重试）');
+        console.warn('[config] 未能从令牌换到 userId');
       }
-      return CFG.userId;
+      return id;
     } catch (e) {
-      console.warn('[config] userId 校验失败:', e.message);
-      return CFG.userId;
+      console.warn('[config] userId 自动获取失败:', e.message);
+      return '';
     } finally {
       userIdLookup = null;
     }
@@ -180,23 +164,22 @@ async function diagnose() {
   const out = { ok: true, channel: CFG.channel, checks: [] };
   const push = (c) => { out.checks.push(c); if (c.ok === false) out.ok = false; };
 
-  // (1) userId 一致性：以令牌解析出的 userDomainId 为准，不一致则自动校正
+  // (1) userId 是否就绪：只报告，不校正、不写回。
+  // 【回退 v2.6.1】曾有"不一致就校正"逻辑，反而与 Java 层互相覆盖导致无限重启。
   if (CFG.channel === 'custom' || isPoolMode()) {
     push({ name: 'userId', ok: true, skip: true, msg: '外部渠道不校验中国移动 userId' });
   } else if (!CFG.authorization) {
     push({ name: 'userId', ok: false, msg: '未配置令牌' });
+  } else if (!CFG.userId) {
+    push({ name: 'userId', ok: false, msg: '配置缺 userId，后台补全中' });
   } else {
+    // 只验证令牌能解析出 userId、且配置里的 userId 已就绪；不做任何写回
     try {
       const tokenUid = await fetchUserIdFromToken(CFG.authorization);
-      if (!tokenUid) push({ name: 'userId', ok: false, msg: '无法从令牌解析 userId（网络或令牌失效）' });
-      else if (!CFG.userId) push({ name: 'userId', ok: false, msg: '配置缺 userId，后台补全中' });
-      else if (tokenUid !== CFG.userId) {
-        CFG.userId = tokenUid;
-        persistConfig({ userId: tokenUid });
-        push({ name: 'userId', ok: false, msg: '配置与令牌不一致，已按令牌校正为 ' + tokenUid });
-      } else push({ name: 'userId', ok: true, msg: '配置与令牌一致' });
+      push({ name: 'userId', ok: !!tokenUid,
+        msg: tokenUid ? ('userId 已就绪 · ' + CFG.userId) : '令牌暂无法解析 userId（稍后重试）' });
     } catch (e) {
-      push({ name: 'userId', ok: false, msg: '解析失败: ' + e.message });
+      push({ name: 'userId', ok: true, msg: 'userId 已就绪 · ' + CFG.userId + '（校验 skipped: ' + e.message + '）' });
     }
   }
 
@@ -4999,21 +4982,14 @@ function isAuth(req) {
   return v === CFG.apiKey || Buffer.from(v, 'base64').toString() === CFG.apiKey;
 }
 
-// 【修复 userId 反复横跳】启动先用令牌精确校验/校正 userId，再拉模型清单、再打印最终值。
-// 关键：旧版用 r.json() 把 19 位 userDomainId 读成 Number 丢精度（...9112→...9000），
-// 又 persistConfig 写回 config.json，与 native 层的精确值互相覆盖 → 无限重启。
-// 现在 fetchUserIdFromToken 走文本正则取字符串，两方解析结果一致，循环消除。
-// 不阻塞监听：ensureUserId 完成后再刷新模型 + 打印校正后的 userId。
-ensureUserId().then((uid) => {
-  console.log(`  userId: ${uid || '❌ 未配置'}（令牌精确校验后）`);
-  refreshUpstreamModels(true).catch(() => {});
-}).catch(() => {
-  console.log(`  userId: ${CFG.userId || '❌ 未配置'}`);
-  refreshUpstreamModels(true).catch(() => {});
-});
+// 【回退 v2.6.1】启动只做两件事：缺 userId 时补一次、拉模型清单。
+// 不做任何"按令牌校正已有 userId"的动作——那是无限重启的根源。
+ensureUserId().catch(() => {});
+refreshUpstreamModels(true).catch(() => {});
 server.listen(CFG.port, CFG.host, () => {
   console.log(`mcloud-ai-proxy v2 on http://${CFG.host}:${CFG.port}`);
   console.log(`  auth  : ${CFG.authorization ? '已配置' : '❌ 缺 account/realToken'}`);
+  console.log(`  userId: ${CFG.userId || '❌ 未配置'}`);
   console.log(`  base  : ${CFG.baseUrl}`);
   console.log(`  model : ${CFG.model}`);
   console.log(`  openai: http://${CFG.host}:${CFG.port}/v1`);

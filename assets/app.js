@@ -195,7 +195,7 @@
     $('#cfgApiKey').value = cfg.apiKey || '';
     $('#cfgAdmin').value = cfg.adminToken || '';
     // 访问密钥开关
-    authEnabled = cfg.authEnabled !== false;
+    authEnabled = cfg.authEnabled === true;
     var authSw = $('#authSwitch'); if (authSw) authSw.classList.toggle('on', authEnabled);
     var authLb = $('#authLabel'); if (authLb) authLb.textContent = authEnabled
       ? '开启 · 客户端需带一致的 Bearer Key（Key 留空仍免密）'

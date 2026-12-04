@@ -140,9 +140,10 @@ body[data-theme="light"] .log-box { background:#fff; color:#334155; }
 .row-btn small { display:block; font-size:11px; color:var(--text-3); }
 .switch { width:42px; height:24px; border-radius:999px; background:var(--surface-2); border:1px solid var(--line); padding:2px; display:flex; transition:.2s; flex:none; }
 .switch i { width:18px; height:18px; border-radius:50%; background:var(--text-3); transition:.2s; }
-body[data-theme="light"] .switch { background:var(--grad); border-color:transparent; }
-body[data-theme="light"] .switch i { background:#fff; transform:translateX(18px); }
-/* 显式开关态（用于访问密钥等布尔项，与主题无关） */
+/* 主题开关：状态由 body[data-theme] 驱动，仅限 #themeToggle 内部，绝不影响其它开关 */
+body[data-theme="light"] #themeToggle .switch { background:var(--grad); border-color:transparent; }
+body[data-theme="light"] #themeToggle .switch i { background:#fff; transform:translateX(18px); }
+/* 显式开关态（用于访问密钥等布尔项，只由 .on 类控制，与主题无关） */
 .switch.on { background:var(--grad, linear-gradient(135deg,#7c6cff,#4f8cff)); border-color:transparent; }
 .switch.on i { background:#fff; transform:translateX(18px); }
 .about-row { display:flex; justify-content:space-between; padding:7px 0; font-size:12px; border-bottom:1px dashed var(--line); }
