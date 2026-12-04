@@ -1,9 +1,9 @@
 {
-  "versionCode": 13,
-  "versionName": "3.0.0",
-  "changelog": "v3.0.0 四项更新：\n1. 彻底修复 userId 反复横跳：19 位 userDomainId 在 JS Number 里精度丢失(...9112→...9000)，Node/native/抓包三方改为文本正则按字符串提取，解析结果一致，无限重启消除；中国移动模型列表随之恢复\n2. API 配置可修改：监听地址、端口、上游 baseUrl 均可编辑，改后自动重启生效\n3. 密钥开关：可开可关；留空 Key=免密(与 OpenAI 格式一致)，兼容强制填 Key 才能列模型的软件\n4. 一键测速全部模型：遍历所有渠道所有模型真实请求，逐项给出延迟与失败原因",
+  "versionCode": 14,
+  "versionName": "3.1.0",
+  "changelog": "v3.1.0 回归单供应商版（应要求回退多供应商）：\n1. 回归纯「中国移动云盘」单供应商架构：移除全渠道池、模型源页、模型分区页，网关强制走 mcloud，界面精简为控制台/终端/配置/日志/用量五项\n2. 保留全部新功能：自定义监听端口/host/baseUrl 可改、密钥开关(留空免密)、自动检查更新、userId 精度修复、一键测速(测中国移动各模型延迟)\n3. 内置代理升级：清理返回 HTML 错误页与缓存旧版的坏节点，新增 ghfast.top 等高速节点；测速强化为校验 version.json 内容合法性，杜绝假节点\n4. 同签名可直接覆盖安装",
   "apkUrl": "https://github.com/1943767778/mcloud-ai-android/releases/latest/download/MCloudAI.apk",
-  "apkSize": 35444337,
+  "apkSize": 35436145,
   "publishedAt": "2026-12-05",
-  "sha256": "4a9a43d00d3f1d4ca6c9e659a3afc064405593523ee093a2fe33ac80d0c40481"
+  "sha256": "e291e19fc38012c3533627c59392a9064081bb92cf26decd68bd00f35311eae9"
 }

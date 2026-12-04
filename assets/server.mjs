@@ -64,18 +64,18 @@ function loadConfig() {
     // 工具结果截断上限（字符），超出则截断并标注
     toolResultLimit: Number(process.env.TOOL_RESULT_LIMIT || f.toolResultLimit || 24000),
     adminToken: String(process.env.ADMIN_TOKEN || f.adminToken || ''),
-    // 平台通道：mcloud=中国移动云盘（默认），custom=任意 OpenAI 兼容上游（zerotoken/g4f/ds-free-api…）
-    channel: String(f.channel || 'mcloud'),
-    upstreamBase: String(f.upstreamBase || '').replace(/\/+$/, ''),
-    upstreamKey: String(f.upstreamKey || ''),
-    upstreamModel: String(f.upstreamModel || ''),
+    // 【单供应商版】本版本为纯「中国移动云盘」单供应商架构，强制走 mcloud。
+    // 旧配置里可能残留 channel=pool / upstreams / groups，这里一律归一化，
+    // 确保不会触发多供应商池、分区路由。保留底层转发函数仅为兼容，不再对外暴露。
+    channel: 'mcloud',
+    upstreamBase: '',
+    upstreamKey: '',
+    upstreamModel: '',
     // 勾选暴露给 /v1/models 的模型 id 列表；null=未配置(暴露全部)，[]=全不选(不暴露任何)
     visibleModels: Array.isArray(f.visibleModels) ? f.visibleModels : null,
-    // 模型分区：[{name, short, enabled, models:[{id, alias?, enabled?}]}]
-    groups: Array.isArray(f.groups) ? f.groups : [],
-    // 【全渠道池】每个渠道是独立的 OpenAI 兼容上游；enabled 由是否配 Key / 是否免 Key 决定。
-    // [{id, name, base, key, model, keyless, enabled, builtin}]
-    upstreams: Array.isArray(f.upstreams) ? f.upstreams : [],
+    // 单供应商版不再使用分区与渠道池
+    groups: [],
+    upstreams: [],
   };
 }
 

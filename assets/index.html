@@ -129,20 +129,8 @@
         </div>
 
         <div class="group">
-          <div class="group-title"><svg><use href="#i-globe"/></svg>模型通道 <span class="ui-meta">（全部渠道并行启用 · 免Key/已配Key自动生效）</span></div>
-          <div id="channelList" class="channel-list"></div>
-          <div id="customChanFields" style="display:none">
-            <div class="ui-title" id="chanEditTitle">编辑通道</div>
-            <label class="field"><span>上游地址（含 /v1）</span><input id="cfgUpstreamBase" type="text" spellcheck="false" placeholder="https://api.example.com/v1"></label>
-            <label class="field"><span>上游密钥（可选）</span><input id="cfgUpstreamKey" type="text" spellcheck="false" placeholder="免费池一般留空，官方额度填 Key"></label>
-            <label class="field"><span>模型名（可选覆盖）</span><input id="cfgUpstreamModel" type="text" spellcheck="false" placeholder="如 kilo-auto/free"></label>
-            <div class="chan-edit-actions">
-              <button id="testChannel" class="soft-btn" type="button"><svg><use href="#i-bolt"/></svg>测试此通道</button>
-              <button id="applyChannel" class="primary-btn" type="button"><svg><use href="#i-check"/></svg>保存全部渠道</button>
-            </div>
-            <div id="channelResult" class="proxy-result"></div>
-          </div>
-          <p class="usage-tip" style="margin:8px 0 0">全部渠道默认并行启用：免密钥的直接生效，需密钥的填 Key 后自动生效。点某渠道可编辑其 Key/模型，改完点「保存全部渠道」。测速与添加自定义 API 去「模型源」页 →</p>
+          <div class="group-title"><svg><use href="#i-globe"/></svg>模型通道</div>
+          <p class="usage-tip" style="margin:0">当前为<strong>纯中国移动云盘单供应商</strong>架构：网关只对接中国移动官方 AI 接口，令牌只发往 *.yun.139.com。稳定、简单，无第三方中转。模型可在控制台顶部「模型」入口选择。</p>
         </div>
 
         <div class="group">
@@ -172,7 +160,7 @@
 
         <div class="group" id="updateGroup">
           <div class="group-title"><svg><use href="#i-refresh"/></svg>自动更新</div>
-          <div class="update-status" id="updateStatus">当前版本 v3.0.0</div>
+          <div class="update-status" id="updateStatus">当前版本 v3.1.0</div>
           <div class="row2">
             <button id="checkUpdate" class="soft-btn" type="button"><svg><use href="#i-refresh"/></svg>检查更新</button>
             <button id="benchProxy" class="soft-btn" type="button"><svg><use href="#i-bolt"/></svg>测速节点</button>
@@ -191,7 +179,7 @@
             <span><strong>主题模式</strong><small id="themeLabel">深色 · 当前</small></span>
             <span class="switch"><i></i></span>
           </button>
-          <div class="about-row"><span>应用版本</span><strong id="verText">3.0.0</strong></div>
+          <div class="about-row"><span>应用版本</span><strong id="verText">3.1.0</strong></div>
           <div class="about-row"><span>运行时</span><strong id="archText">—</strong></div>
           <p class="disclaimer">自带 Node.js 运行时与 server.mjs，无需安装 Termux。令牌等同于账号凭据，请妥善保管。</p>
         </div>
@@ -224,68 +212,6 @@
       </div>
     </section>
 
-    <section id="page-source" class="page">
-      <div class="scroll">
-        <div class="page-head"><h2>模型源</h2><p>免费 · 手机直连 · 凭证只留本机</p></div>
-        <div class="src-note">
-          <strong>说明</strong>：这里全是<strong>手机可直连的云端接口</strong>，App 直接调用，无需电脑、无需搭建。① 免 Key 池（境外域名，网络好时可用）；② 国内直连池（需免费 Key，手机号注册，速度稳定）；③ 境外免费 Key；④ 自己添加任意 OpenAI 兼容 API。每个都可点「测速」实测当前网络能否连通。
-        </div>
-
-        <div class="group">
-          <div class="group-title"><svg><use href="#i-spark"/></svg>① 免 Key 池（境外 · 点测速确认可用性）</div>
-          <div id="directSourceList"></div>
-        </div>
-
-        <div class="group">
-          <div class="group-title"><svg><use href="#i-key"/></svg>② 国内直连池（需免费 Key · 推荐）</div>
-          <div id="cnSourceList"></div>
-        </div>
-
-        <div class="group">
-          <div class="group-title"><svg><use href="#i-globe"/></svg>③ 境外免费 Key（需网络条件）</div>
-          <div id="officialSourceList"></div>
-        </div>
-
-        <div class="group">
-          <div class="group-title"><svg><use href="#i-plus"/></svg>④ 我的自定义 API <button id="addApiBtn" class="mini-btn" type="button">+ 添加</button></div>
-          <div id="customApiList" class="custom-api-list"></div>
-          <div id="customApiEditor" class="custom-api-editor" style="display:none">
-            <label class="field"><span>名称</span><input id="apiName" type="text" placeholder="如 我的中转"></label>
-            <label class="field"><span>Base URL（含 /v1）</span><input id="apiBase" type="text" spellcheck="false" placeholder="https://api.example.com/v1"></label>
-            <label class="field"><span>API Key</span><input id="apiKey" type="text" spellcheck="false" placeholder="留空则免鉴权"></label>
-            <label class="field"><span>默认模型</span><input id="apiModel" type="text" spellcheck="false" placeholder="如 gpt-4o-mini"></label>
-            <div class="chan-edit-actions">
-              <button id="apiSave" class="primary-btn" type="button">保存</button>
-              <button id="apiCancel" class="soft-btn" type="button">取消</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="group">
-          <div class="group-title"><svg><use href="#i-info"/></svg>安全说明</div>
-          <p class="usage-tip" style="margin:0">
-            · 所有 API 地址与 Key 只保存在你手机本地，不上传任何服务器。<br>
-            · 本 App 的令牌（中国移动）只发往 *.yun.139.com 官方域名，不经过上游节点。<br>
-            · 测速经本地网关代理探测（域名白名单），不会把请求发到任意地址。<br>
-            · 上游故障不影响内置「中国移动云盘」通道，随时可切回。
-          </p>
-        </div>
-      </div>
-    </section>
-
-    <section id="page-group" class="page">
-      <div class="page-head"><h2>模型分区</h2><p>把多个模型归为一组，对外暴露 g1/auto 虚拟模型</p></div>
-      <div class="src-note">
-        分区把不同来源的模型归到一组，对外表现为 <b>g1/auto</b>（自动轮换）与 <b>g1/模型名</b>。客户端调用时网关会映射到组内真实模型。<b>保存后需重启代理生效</b>。
-      </div>
-      <div class="grp-bar">
-        <span class="pick-info" id="grpInfo">已启用 0 / 0</span>
-        <span class="pick-spacer"></span>
-        <button class="mini-btn primary" id="grpCreate" type="button">+ 新建分区</button>
-      </div>
-      <div id="groupList"></div>
-    </section>
-
     <section id="page-logs" class="page">
       <div class="page-head"><h2>运行日志</h2><p>Node 代理的标准输出与错误</p></div>
       <div class="log-meta">
@@ -306,8 +232,6 @@
     <button class="tab" data-page="config" type="button"><svg><use href="#i-slider"/></svg><span>配置</span></button>
     <button class="tab" data-page="logs" type="button"><svg><use href="#i-file"/></svg><span>日志</span></button>
     <button class="tab" data-page="usage" type="button"><svg><use href="#i-bolt"/></svg><span>用量</span></button>
-    <button class="tab" data-page="source" type="button"><svg><use href="#i-globe"/></svg><span>模型源</span></button>
-    <button class="tab" data-page="group" type="button"><svg><use href="#i-server"/></svg><span>分区</span></button>
   </nav>
 </div>
 
@@ -316,7 +240,7 @@
   <div class="drawer-mask" data-close="model"></div>
   <div class="sheet-panel">
     <div class="drawer-head"><strong>选择模型</strong><button class="icon-btn" data-close="model" type="button">✕</button></div>
-    <p class="sheet-tip">全部模型按供应商前缀分组 · 点名称=设为默认 · 勾选=暴露给 /v1/models</p>
+    <p class="sheet-tip">中国移动 AI 模型 · 点名称=设为默认 · 勾选=暴露给 /v1/models · 可一键测速</p>
     <input id="modelSearch" class="model-search" type="text" placeholder="搜索模型名 / ID…" spellcheck="false">
     <div class="pick-actions-mini">
       <button id="reloadModels" class="mini-btn" type="button"><svg><use href="#i-refresh"/></svg>刷新</button>

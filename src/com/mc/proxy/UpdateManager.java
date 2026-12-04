@@ -34,14 +34,19 @@ import java.util.concurrent.TimeUnit;
  */
 public final class UpdateManager {
 
-    /** 内置代理节点（前缀，末尾带 /）。直连作为最后兜底（前缀为空）。 */
+    /**
+     * 内置代理节点（前缀，末尾带 /）。直连作为最后兜底（前缀为空）。
+     * 选取原则（2026-12 实测）：只用能正确回源 version.json 的节点；
+     * 剔除返回 HTML 错误页(如 ghproxy.cn/proxy.ghproxy.cn)与缓存旧版本(如 ghproxy.xyz)的节点。
+     * 测速 measure() 会校验内容合法性，坏节点即使快也会被判失败。
+     */
     public static final String[][] PROXIES = {
         {"gh-proxy.com", "https://gh-proxy.com/"},
-        {"ghproxy.cn",   "https://ghproxy.cn/"},
-        {"gh-proxy.net", "https://gh-proxy.net/"},
-        {"ghproxy.xyz",  "https://ghproxy.xyz/"},
-        {"proxy.ghproxy.cn", "https://proxy.ghproxy.cn/"},
+        {"ghproxy.net",  "https://ghproxy.net/"},
+        {"ghfast.top",   "https://ghfast.top/"},
         {"ghproxy.felicity.land", "https://ghproxy.felicity.land/"},
+        {"moeyy.cn",     "https://moeyy.cn/gh-proxy/"},
+        {"gh-proxy.net", "https://gh-proxy.net/"},
         {"直连 GitHub", ""},
     };
 
@@ -143,7 +148,12 @@ public final class UpdateManager {
         return proxyPrefix + githubUrl;
     }
 
-    /** 单节点测速：返回延迟毫秒；失败返回 -1。 */
+    /**
+     * 单节点测速：返回延迟毫秒；失败返回 -1。
+     * 关键：不能只看 HTTP 200 —— 部分代理会返回 HTML 错误页或缓存的旧 version.json，
+     * 必须读取正文校验含 "versionCode" 且不是 HTML，才算这个节点真正可用。
+     * 空前缀(直连)也走同样校验。
+     */
     private static long measure(String prefix) {
         HttpURLConnection c = null;
         long t0 = System.currentTimeMillis();
@@ -153,13 +163,18 @@ public final class UpdateManager {
             c.setConnectTimeout(7000);
             c.setReadTimeout(9000);
             c.setRequestProperty("User-Agent", "Mozilla/5.0 YunxiUpdater");
+            c.setRequestProperty("Accept", "application/json");
             int status = c.getResponseCode();
             if (status < 200 || status >= 400) return -1;
-            // 读一点内容确保链路通
             InputStream is = c.getInputStream();
-            byte[] buf = new byte[512];
-            is.read(buf);
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[1024];
+            int n, total = 0;
+            while ((n = is.read(buf)) != -1 && total < 8192) { bos.write(buf, 0, n); total += n; }
             is.close();
+            String body = bos.toString("UTF-8").trim();
+            // 合法 version.json 必须是 JSON 对象且含 versionCode；HTML/纯文本一律判失败
+            if (body.isEmpty() || body.charAt(0) != '{' || body.indexOf("versionCode") < 0) return -1;
             return System.currentTimeMillis() - t0;
         } catch (Exception e) {
             return -1;
