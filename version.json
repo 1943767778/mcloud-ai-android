@@ -1,8 +1,9 @@
 {
-  "versionCode": 8,
-  "versionName": "2.6.0",
-  "changelog": "v2.6.0 新增：\n- 模型通道：中国移动云盘 / 自定义 OpenAI 兼容上游，一键切换\n- 可接入 zerotoken/g4f/ds-free-api/FreeLLMAPI 等开源免费反代（账号登录、无需API Key）\n- 新增「模型源」页：反代搭建指引、一键复制命令、官方免费额度预设\n- 自定义通道支持流式透传、模型列表、连通性测试、点停止即中断\n- 安全：凭证只在你的设备上，不经过任何第三方中转",
+  "versionCode": 9,
+  "versionName": "2.6.1",
+  "changelog": "v2.6.1 修复：\n- 修复下载599B就提示完成、安装包损坏的问题\n- 发布时自动计算APK的SHA-256写入version.json\n- 下载后三重校验：文件大小吻合 + ZIP魔数(PK) + SHA-256一致\n- 校验失败自动删除坏包并明确报错，不再提示安装",
   "apkUrl": "https://github.com/1943767778/mcloud-ai-android/releases/latest/download/MCloudAI.apk",
   "apkSize": 35432049,
-  "publishedAt": "2026-12-04"
+  "publishedAt": "2026-12-04",
+  "sha256": "e17818fcd6089245355d378c539a973ce9ea371b242e43c5d5986f4fb431d796"
 }

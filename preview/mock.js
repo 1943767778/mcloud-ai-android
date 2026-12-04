@@ -44,7 +44,7 @@
     resolveUserId: function () { if (!cfg.userId) cfg.userId = 'preview-user'; return cfg.userId || 'preview-user'; },
     openTokenLogin: function () { alert('预览模式：真机上会打开云盘网页登录页'); },
     fetchModelsDirect: function (id) { cb(id, { ok: true, models: DEMO_MODELS, userId: cfg.userId, source: 'upstream-direct' }); },
-    checkUpdate: function (id) { cb(id, { ok: true, proxy: 'https://gh-proxy.com/', localVersion: '2.2.0', remoteVersion: '2.3.0', remoteCode: 7, hasUpdate: true, changelog: '1. 新增自动检查更新\n2. 支持 gh 代理自动测速选优\n3. 修复若干体验问题', apkUrl: 'https://github.com/1943767778/mcloud-ai-android/releases/download/v2.2.0/MCloudAI.apk', apkSize: 35651584, publishedAt: '2026-12-04' }); },
+    checkUpdate: function (id) { cb(id, { ok: true, proxy: 'https://gh-proxy.com/', localVersion: '2.2.0', remoteVersion: '2.3.0', remoteCode: 7, hasUpdate: true, sha256: 'abc123', apkSize: 35432049, changelog: '1. 新增自动检查更新\n2. 支持 gh 代理自动测速选优\n3. 修复若干体验问题', apkUrl: 'https://github.com/1943767778/mcloud-ai-android/releases/download/v2.2.0/MCloudAI.apk', apkSize: 35651584, publishedAt: '2026-12-04' }); },
     benchmarkProxies: function (id) { cb(id, { best: 'https://gh-proxy.com/', bestLatency: 320, nodes: [
       { name: 'gh-proxy.com', prefix: 'https://gh-proxy.com/', latency: 320, ok: true },
       { name: 'ghproxy.cn', prefix: 'https://ghproxy.cn/', latency: 760, ok: true },
@@ -53,7 +53,7 @@
       { name: '直连 GitHub', prefix: '', latency: -1, ok: false }
     ] }); },
     getBestProxy: function () { return 'https://gh-proxy.com/'; },
-    downloadUpdate: function (url, id) {
+    downloadUpdate: function (url, id, expectedSize, expectedSha) {
       var pct = 0;
       var t = setInterval(function () {
         pct += 7;

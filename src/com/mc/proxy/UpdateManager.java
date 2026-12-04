@@ -9,6 +9,7 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -268,6 +269,7 @@ public final class UpdateManager {
             res.put("changelog", v.optString("changelog", ""));
             res.put("apkUrl", v.optString("apkUrl", ""));
             res.put("apkSize", v.optLong("apkSize", 0));
+            res.put("sha256", v.optString("sha256", ""));
             res.put("publishedAt", v.optString("publishedAt", ""));
             return res.toString();
         } catch (Exception e) {
@@ -360,7 +362,7 @@ public final class UpdateManager {
     }
 
     /** 下载 APK 到 app 外部 files 目录，返回绝对路径。cb 通过回调报告进度。 */
-    public static String downloadApk(String githubUrl, final String cb) {
+    public static String downloadApk(String githubUrl, final String cb, final long expectedSize, final String expectedSha) {
         String url = proxyUrl(bestProxy, githubUrl);
         cleanupObsoleteApks(); // 下载新包前先清理已用过/过期的包
         HttpURLConnection c = null;
@@ -374,6 +376,15 @@ public final class UpdateManager {
             c.setRequestProperty("User-Agent", "Mozilla/5.0 YunxiUpdater");
             int status = c.getResponseCode();
             if (status < 200 || status >= 400) return "error: HTTP " + status;
+            // 防代理错误页：APK 必须是 zip 或二进制流；text/html / application/json 一律拒绝
+            String ctype = String.valueOf(c.getContentType() == null ? "" : c.getContentType()).toLowerCase();
+            if (ctype.contains("text/html") || ctype.contains("application/json") || ctype.contains("text/plain")) {
+                return "error: 上游返回的不是安装包（Content-Type: " + ctype + "）";
+            }
+            long declared = c.getContentLengthLong();
+            if (expectedSize > 0 && declared > 0 && declared != expectedSize) {
+                return "error: 安装包大小不符（声明 " + declared + "B，预期 " + expectedSize + "B）";
+            }
             is = c.getInputStream();
             int targetCode = app.getSharedPreferences(PROXY_PREF, Context.MODE_PRIVATE).getInt(KEY_PKG_CODE, 0);
             String fileName = targetCode > 0 ? "MCloudAI-v" + targetCode + ".apk" : APK_NAME;
@@ -402,8 +413,35 @@ public final class UpdateManager {
                 }
             }
             os.flush();
+            // ---------- 完整性校验：大小 / ZIP 魔数 / SHA-256 ----------
+            if (expectedSize > 0 && done != expectedSize) {
+                deleteQuiet(out);
+                Core.log("[update] 下载大小不符: " + done + "B != " + expectedSize + "B，已删除坏包");
+                return "error: 下载不完整（" + done + "B / " + expectedSize + "B）";
+            }
+            // APK 本质是 ZIP，头两字节必须是 PK；HTML/JSON 错误页会在此被挡住
+            byte[] head = new byte[2];
+            FileInputStream fin = null;
+            try {
+                fin = new FileInputStream(out);
+                int hr = fin.read(head);
+                if (hr < 2 || head[0] != 'P' || head[1] != 'K') {
+                    deleteQuiet(out);
+                    Core.log("[update] 下载内容不是 ZIP/APK，已删除坏包");
+                    return "error: 下载内容不是有效的安装包";
+                }
+            } finally { if (fin != null) try { fin.close(); } catch (Exception ignored) {} }
+            if (expectedSha != null && !expectedSha.trim().isEmpty()) {
+                String actual = sha256File(out);
+                if (!expectedSha.trim().equalsIgnoreCase(actual)) {
+                    deleteQuiet(out);
+                    Core.log("[update] SHA-256 校验失败: " + actual + " != " + expectedSha + "，已删除坏包");
+                    return "error: 校验失败（SHA-256 不一致），已删除损坏的安装包";
+                }
+                Core.log("[update] SHA-256 校验通过: " + actual);
+            }
             emitProgress(cb, 100, done, total);
-            Core.log("[update] APK 下载完成: " + out.getAbsolutePath() + " (" + done + "B)");
+            Core.log("[update] APK 下载完成并通过校验: " + out.getAbsolutePath() + " (" + done + "B)");
             return out.getAbsolutePath();
         } catch (Exception e) {
             Core.log("[update] 下载失败: " + e.getMessage());
@@ -413,6 +451,26 @@ public final class UpdateManager {
             try { if (os != null) os.close(); } catch (Exception ignored) {}
             if (c != null) c.disconnect();
         }
+    }
+
+    private static void deleteQuiet(File f) {
+        if (f != null) { try { if (f.exists() && !f.delete()) f.deleteOnExit(); } catch (Exception ignored) {} }
+    }
+
+    /** 计算文件 SHA-256，返回小写十六进制；失败返回空串。 */
+    private static String sha256File(File f) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            FileInputStream in = new FileInputStream(f);
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+            in.close();
+            byte[] d = md.digest();
+            StringBuilder sb = new StringBuilder();
+            for (byte b : d) sb.append(String.format("%02x", b & 0xff));
+            return sb.toString();
+        } catch (Exception e) { Core.log("[update] 计算 SHA-256 失败: " + e.getMessage()); return ""; }
     }
 
     private static void emitProgress(String cb, int pct, long done, long total) {

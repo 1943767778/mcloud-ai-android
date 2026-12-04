@@ -39,12 +39,14 @@
 ```bash
 GH_TOKEN=你的token ./release.sh
 # 或指定版本号与说明：
-GH_TOKEN=你的token ./release.sh 2.2.0 "本次修复说明"
+GH_TOKEN=你的token ./release.sh 2.6.1 "本次修复说明"
 ```
 
-它会自动完成 5 步：① 构建签名 APK → ② 把真实体积写回 `version.json` → ③ 复制到 `/workspace/MCloudAI.apk` → ④ 提交推送源码 → ⑤ 上传 APK 到对应 Release（已存在则覆盖同名资产）。
+它会自动完成 5 步：① 构建签名 APK → ② 把真实体积与 **SHA-256** 写回 `version.json` → ③ 复制到 `/workspace/MCloudAI.apk` → ④ 提交推送源码 → ⑤ 上传 APK 到对应 Release（已存在则覆盖同名资产）。
 
-版本号以 **`AndroidManifest.xml` 的 `versionCode`/`versionName` 为唯一真相源**；发布前记得把它递增，并同步 `BuildConfig.java`、`AppBridge.getVersion()` 和 UI 里的显示版本。`version.json` 的 `apkUrl` 固定指向 `releases/latest/download/MCloudAI.apk`，会自动跟随最新 Release，无需手改。客户端下次检查更新即可提示。
+版本号以 **`AndroidManifest.xml` 的 `versionCode`/`versionName` 为唯一真相源**；发布前递增它并同步 `BuildConfig.java` 即可——应用内显示与更新判断都从安装包实时读取（`PackageManager`），无需手改 UI。`version.json` 的 `apkUrl` 固定指向 `releases/latest/download/MCloudAI.apk`。
+
+**下载完整性校验**：`version.json` 里的 `apkSize` 与 `sha256` 由发布脚本自动计算。客户端下载后会做三重校验——大小吻合、ZIP 魔数 `PK`、SHA-256 一致；任一不符即删除坏包并报错，不再提示安装。这能挡住代理返回错误页被误当成 APK 的情况。
 
 ## 它替你做了哪些终端操作
 

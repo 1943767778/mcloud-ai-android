@@ -3,7 +3,7 @@
 # 云犀网关 · 一键发布脚本
 # 每次改完代码后跑这个脚本，自动完成：
 #   1) 构建并签名 APK
-#   2) 把真实 APK 体积写回 version.json
+#   2) 把真实 APK 体积与 SHA-256 写回 version.json（供客户端校验下载完整性）
 #   3) 复制 APK 到 /workspace 交付目录
 #   4) 提交并推送源码到 GitHub
 #   5) 把 APK 上传到对应版本的 Release（覆盖同名资产）
@@ -37,24 +37,26 @@ tail -3 /tmp/mcloud-build.log
 APK="dist/MCloudAI.apk"
 [ -f "$APK" ] || { echo "✗ APK 未生成"; exit 1; }
 
-# ---------- 2. 更新 version.json 的真实体积 ----------
+# ---------- 2. 更新 version.json 的真实体积与 SHA-256 ----------
 echo "==> [2/5] 更新 version.json"
 SIZE=$(stat -c %s "$APK")
-python3.11 - "$CODE" "$VER" "$SIZE" "$CHANGELOG" <<'PY'
+SHA=$(sha256sum "$APK" | awk '{print $1}')
+python3.11 - "$CODE" "$VER" "$SIZE" "$SHA" "$CHANGELOG" <<'PY'
 import json, sys, datetime
 from pathlib import Path
-code, ver, size, changelog = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+code, ver, size, sha, changelog = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
 p = Path('version.json')
 d = json.loads(p.read_text(encoding='utf-8')) if p.exists() else {}
 d['versionCode'] = int(code)
 d['versionName'] = ver
 d['apkSize'] = size
+d['sha256'] = sha.lower()
 if changelog:
     d['changelog'] = changelog
 d['apkUrl'] = "https://github.com/1943767778/mcloud-ai-android/releases/latest/download/MCloudAI.apk"
 d['publishedAt'] = datetime.date.today().isoformat()
 p.write_text(json.dumps(d, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-print(f"    apkSize={size} changelog={'更新' if changelog else '保留'}")
+print(f"    apkSize={size} sha256={sha[:16]}… changelog={'更新' if changelog else '保留'}")
 PY
 
 # ---------- 3. 交付副本 ----------

@@ -226,10 +226,10 @@ public class AppBridge {
     public String packageInfo() { return UpdateManager.packageInfo(); }
 
     @JavascriptInterface
-    public void downloadUpdate(final String apkUrl, final String cb) {
+    public void downloadUpdate(final String apkUrl, final String cb, final long expectedSize, final String expectedSha) {
         pool.execute(new Runnable() {
             public void run() {
-                String path = UpdateManager.downloadApk(apkUrl, cb);
+                String path = UpdateManager.downloadApk(apkUrl, cb, expectedSize, expectedSha);
                 JSONObject done = new JSONObject();
                 try {
                     done.put("type", "done");

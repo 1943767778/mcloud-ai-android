@@ -353,7 +353,7 @@
   });
 
   /* ---------- 自动更新向导 ---------- */
-  var latestApk = null, chosenProxy = null;
+  var latestApk = null, latestSha = '', latestSize = 0, chosenProxy = null;
   function updStatus(html) { $('#updateStatus').innerHTML = html; }
 
   // 打开更新弹窗：默认展示"选择代理"步骤
@@ -377,6 +377,8 @@
       var v = r.remoteVersion || '?';
       if (r.hasUpdate) {
         latestApk = r.apkUrl;
+        latestSha = r.sha256 || '';
+        latestSize = r.apkSize || 0;
         updStatus('发现新版本 <span class="new">v' + esc(v) + '</span> · 当前 v' + esc(r.localVersion));
         toast('发现新版本 v' + v + ' · 点此更新', 'ok');
       } else {
@@ -471,6 +473,8 @@
       var v = r.remoteVersion || '?';
       if (r.hasUpdate) {
         latestApk = r.apkUrl;
+        latestSha = r.sha256 || '';
+        latestSize = r.apkSize || 0;
         var size = r.apkSize ? ' · ' + (r.apkSize / 1048576).toFixed(1) + ' MB' : '';
         $('#updCheckStatus').innerHTML = '发现新版本 <span class="new">v' + esc(v) + '</span> · 当前 v' + esc(r.localVersion) + size;
         $('#updChangelog').textContent = r.changelog || '暂无更新说明';
@@ -507,12 +511,13 @@
           $('#updProgressText').textContent = '下载完成';
           $('#updInstallBox').style.display = '';
         } else {
-          $('#updProgressText').textContent = '下载失败：' + (r.path || '未知错误');
-          toast('下载失败', 'bad');
+          var why = String(r.path || '未知错误').replace(/^error:\s*/, '');
+          $('#updProgressText').textContent = '下载失败：' + why;
+          toast('下载失败：' + why, 'bad');
         }
       }
     });
-    N.downloadUpdate(latestApk, id);
+    N.downloadUpdate(latestApk, id, latestSize, latestSha);
   }
   $('#updDownloadBtn').addEventListener('click', startDownload);
   $('#updInstall').addEventListener('click', function () {
