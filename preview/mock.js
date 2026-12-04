@@ -124,14 +124,19 @@
       if (path === '/v1/models') return cb(id, { type: 'result', status: 200, body: JSON.stringify({
         object: 'list', data: [{ id: 'deepseek-v4.1-flash' }, { id: 'qwen3.8-max' }]
       }) });
+      if (path.indexOf('/api/chat-probe') === 0) {
+        return cb(id, { type: 'result', status: 200, body: JSON.stringify({
+          ok: true, model: cfg.model, firstTokenMs: 320, latencyMs: 620, reply: '我是混元，一个由腾讯开发的AI助手。', error: ''
+        }) });
+      }
       if (path.indexOf('/api/bench-models') === 0) {
         var demo = [
-          { id: 'deepseek-v4.1-flash', name: '中国移动 · DeepSeek', channel: 'mcloud', ok: true, latencyMs: 812, preview: '正常' },
-          { id: 'kilo::liquid/lfm-3-1.7b:free', name: 'Kilo 免费池 · lfm-3', channel: 'kilo', ok: true, latencyMs: 1340, preview: '正常' },
-          { id: 'llm7::deepseek-chat', name: 'LLM7 · deepseek-chat', channel: 'llm7', ok: false, latencyMs: 3200, error: '429 请求过于频繁（预览模拟）' }
+          { id: 'deepseek-v4.1-flash', name: '中国移动 · DeepSeek', channel: 'mcloud', ok: true, firstTokenMs: 320, latencyMs: 812, preview: '我是混元，一个由腾讯开发的AI助手。' },
+          { id: 'qwen3.8-max', name: '中国移动 · Qwen3.8', channel: 'mcloud', ok: true, firstTokenMs: 540, latencyMs: 1340, preview: '你好，我是通义千问。' },
+          { id: 'glm-5.3', name: '中国移动 · GLM-5.3', channel: 'mcloud', ok: false, firstTokenMs: 0, latencyMs: 20000, error: '首字超时（>20s 无输出）' }
         ];
         return cb(id, { type: 'result', status: 200, body: JSON.stringify({
-          ok: true, total: demo.length, okCount: 2, failCount: 1, avgMs: 1076, minMs: 812, maxMs: 1340, elapsedMs: 5400, results: demo
+          ok: true, total: demo.length, okCount: 2, failCount: 1, avgMs: 1076, avgFirstMs: 430, minMs: 812, maxMs: 1340, elapsedMs: 5400, results: demo
         }) });
       }
       return cb(id, { type: 'result', status: 200, body: '{"ok":true}' });

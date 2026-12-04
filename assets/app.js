@@ -501,33 +501,38 @@
   $('#reloadModels').addEventListener('click', function () { loadModels(true); });
   $('#benchAllModels').addEventListener('click', function () { benchAllModels(); });
   $('#modelSearch').addEventListener('input', function () { renderModels($('#modelSearch').value); });
-  // 一键测速：遍历所有渠道所有模型，给出延迟和失败原因
+  // 一键测速：遍历「本账号可用」的所有模型，流式测首字耗时（与单模型测试口径一致）
   function benchAllModels() {
     var btn = $('#benchAllModels'), box = $('#benchResult');
     if (!box) return;
     box.classList.add('show');
-    box.innerHTML = '<div class="bench-summary">正在逐个测速所有模型（真实对话请求），请稍候…</div>';
+    box.innerHTML = '<div class="ui-meta">正在逐个测速所有可用模型（发送「用一句话介绍你自己」，首字超时 20 秒）…</div>';
     var oldTxt = btn.textContent; btn.disabled = true; btn.textContent = '测速中…';
-    api('GET', '/api/bench-models?limit=60&timeout=15', '').then(function (resp) {
+    api('GET', '/api/bench-models?limit=60', '').then(function (resp) {
       btn.disabled = false; btn.textContent = oldTxt;
       var d = (resp && resp.data) || resp || {};
       if (!d.ok || !Array.isArray(d.results) || !d.results.length) {
-        box.innerHTML = '<div class="bench-summary"><span class="ui-bad">测速失败</span></div><div class="bench-row">' + esc(d.error || '无结果') + '</div>';
+        box.innerHTML = '<div class="ui-title"><span class="ui-bad">✕ 测速失败</span></div><div class="ui-changelog">' + esc(d.error || '无结果（请检查令牌配置）') + '</div>';
         return;
       }
-      var head = '<div class="bench-summary">共 ' + d.total + ' 个 · 成功 <span class="br-ok">' + d.okCount + '</span> · 失败 <span class="br-fail">' + d.failCount + '</span>'
-        + ' · 平均 ' + (d.avgMs || 0) + 'ms · 耗时 ' + Math.round((d.elapsedMs || 0) / 1000) + 's</div>';
+      // 汇总卡片：与「开始测试」同款 ui-title/ui-changelog 样式
+      var head = '<div class="ui-title"><span class="' + (d.okCount > 0 ? 'ui-ok' : 'ui-bad') + '">' + (d.okCount > 0 ? '✓' : '✕') + ' 测速完成</span>'
+        + ' <span class="ui-meta">共 ' + d.total + ' 个 · 成功 <span class="ui-ok">' + d.okCount + '</span> · 失败 <span class="ui-bad">' + d.failCount + '</span></span></div>'
+        + '<div class="ui-changelog">平均首字 <b>' + (d.avgFirstMs || 0) + ' ms</b> · 平均总耗时 ' + (d.avgMs || 0) + ' ms · 用时 ' + Math.round((d.elapsedMs || 0) / 1000) + 's</div>';
+      // 每个模型一张小卡片，成功显示首字耗时+总耗时，失败显示原因
       var rows = d.results.map(function (r) {
-        return '<div class="bench-row"><div class="br-body"><div>' + (r.ok ? '<span class="br-ok">✓</span>' : '<span class="br-fail">✗</span>')
-          + ' <span class="br-name">' + esc(r.name || r.id) + '</span> <span class="br-lat">' + (r.ok ? esc(r.latencyMs) + 'ms' : '') + '</span></div>'
-          + (r.ok ? (r.preview ? '<div class="bench-row br-err">' + esc(r.preview) + '</div>' : '') : '<div class="br-err">' + esc(r.error || '失败') + '</div>')
-          + '</div></div>';
+        var name = esc(r.name || r.id);
+        if (r.ok) {
+          return '<div class="ui-changelog"><span class="ui-ok">✓</span> <b>' + name + '</b>　首字 <b>' + esc(r.firstTokenMs || 0)
+            + ' ms</b> · 总耗时 ' + esc(r.latencyMs || 0) + ' ms' + (r.preview ? '<br><span class="ui-meta">' + esc(r.preview) + '</span>' : '') + '</div>';
+        }
+        return '<div class="ui-changelog"><span class="ui-bad">✗</span> <b>' + name + '</b>　<span class="ui-bad">' + esc(r.error || '失败') + '</span></div>';
       }).join('');
       box.innerHTML = head + rows;
-      toast('测速完成：' + d.okCount + '/' + d.total + ' 可用', d.okCount > 0 ? 'ok' : 'bad');
+      toast('测速完成：' + d.okCount + '/' + d.total + ' 可用 · 平均首字 ' + (d.avgFirstMs || 0) + 'ms', d.okCount > 0 ? 'ok' : 'bad');
     }).catch(function (e) {
       btn.disabled = false; btn.textContent = oldTxt;
-      box.innerHTML = '<div class="bench-summary"><span class="ui-bad">测速请求失败</span></div><div class="bench-row">' + esc(e.message) + '</div>';
+      box.innerHTML = '<div class="ui-title"><span class="ui-bad">✕ 测速请求失败</span></div><div class="ui-changelog">' + esc(e.message || '请求失败（超时或网关未就绪）') + '</div>';
     });
   }
   $$('[data-close]').forEach(function (b) {
@@ -719,24 +724,34 @@
   }
 
   $('#testModel').addEventListener('click', function () {
-    if (!hasNative || typeof N.testModel !== 'function') {
-      showResult('#testResult', '<div class="ui-title"><span class="ui-ok">✓ 连通正常（预览模拟）</span></div><div class="ui-changelog">我是一个人工智能助手，可以帮你解答问题、处理文本和编写代码。</div><div class="ui-meta">响应约 620 ms</div>');
+    if (!hasNative) {
+      showResult('#testResult', '<div class="ui-title"><span class="ui-ok">✓ 连通正常（预览模拟）</span></div><div class="ui-changelog">我是一个人工智能助手，可以帮你解答问题、处理文本和编写代码。</div><div class="ui-meta">首字约 320 ms · 总耗时约 620 ms</div>');
       return;
     }
     var btn = $('#testModel'); btn.disabled = true;
-    showResult('#testResult', '<div class="ui-meta">正在发送测试消息「用一句话介绍你自己」…</div>');
-    var id = cbOnce(function (r) {
+    showResult('#testResult', '<div class="ui-meta">正在发送测试消息「用一句话介绍你自己」，等待首字输出（最多 20 秒）…</div>');
+    // 与「一键测速」共用服务端 /api/chat-probe（流式），口径一致：首字耗时 + 总耗时
+    api('GET', '/api/chat-probe', '').then(function (resp) {
       btn.disabled = false;
-      if (r && r.ok) {
-        showResult('#testResult', '<div class="ui-title"><span class="ui-ok">✓ 连通正常</span> <span class="ui-meta">· ' + esc(r.latencyMs || 0) + ' ms</span></div>'
+      var r = (resp && resp.data) || resp || {};
+      if (r.ok) {
+        showResult('#testResult',
+          '<div class="ui-title"><span class="ui-ok">✓ 连通正常</span> <span class="ui-meta">· ' + esc(r.model || (cfg.model || '')) + '</span></div>'
+          + '<div class="ui-changelog"><b>首字耗时：</b>' + esc(r.firstTokenMs || 0) + ' ms　<b>总耗时：</b>' + esc(r.latencyMs || 0) + ' ms</div>'
           + '<div class="ui-changelog">' + esc(r.reply || '') + '</div>');
-        toast('模型连通正常', 'ok');
+        toast('连通正常 · 首字 ' + (r.firstTokenMs || 0) + 'ms', 'ok');
       } else {
-        showResult('#testResult', '<div class="ui-title"><span class="ui-bad">✕ 测试失败</span></div><div class="ui-changelog">' + esc((r && r.message) || '未知错误') + '</div>');
-        toast('模型测试失败', 'bad');
+        showResult('#testResult',
+          '<div class="ui-title"><span class="ui-bad">✕ 测试失败</span></div>'
+          + '<div class="ui-changelog">' + esc(r.error || '请求失败（超时或网关未就绪）') + '</div>'
+          + (r.firstTokenMs ? '<div class="ui-meta">首字耗时 ' + esc(r.firstTokenMs) + ' ms · 总耗时 ' + esc(r.latencyMs || 0) + ' ms</div>' : ''));
+        toast('模型测试失败：' + (r.error || '请求失败'), 'bad');
       }
+    }).catch(function (e) {
+      btn.disabled = false;
+      showResult('#testResult', '<div class="ui-title"><span class="ui-bad">✕ 测试失败</span></div><div class="ui-changelog">' + esc(e.message || '请求失败') + '</div>');
+      toast('模型测试失败：' + (e.message || '请求失败'), 'bad');
     });
-    N.testModel(id);
   });
 
   $('#clearUsage').addEventListener('click', function () {

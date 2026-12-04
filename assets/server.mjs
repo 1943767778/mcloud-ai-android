@@ -556,6 +556,92 @@ function prettyUpstreamName(code) {
   const bare = String(code || '').replace(/^(huoshan|blian|moma|vlm|blian)_/i, '').replace(/_/g, ' ');
   return bare.replace(/\b[a-z]/g, (m) => m.toUpperCase());
 }
+
+/**
+ * 【统一流式测速】向本地网关发 stream:true 请求，测「首字耗时」(TTFT)。
+ * 两个测速点（配置页单模型 / 模型抽屉一键测速）共用此函数，保证口径一致。
+ *
+ * - 首字 = 第一个非空 delta.content 到达的时刻（跳过空的 role chunk）。
+ * - 首字超时：firstTimeoutMs（默认 20s）；超时后立即中止并报错。
+ * - 正文收集到 [DONE] 为止，maxMs 为整体兜底超时。
+ * - 上游把错误塞进正文（如「[上游错误] 鉴权失败」）也要识别，不能误判成功。
+ *
+ * @returns {Promise<{ok:boolean, firstTokenMs:number, latencyMs:number, reply:string, error:string}>}
+ */
+async function probeStreamFirstToken(model, opts = {}) {
+  const firstTimeoutMs = Math.max(3000, Math.min(60000, Number(opts.firstTimeoutMs) || 20000));
+  const maxMs = Math.max(firstTimeoutMs + 5000, Math.min(120000, Number(opts.maxMs) || 45000));
+  const t0 = Date.now();
+  const ac = new AbortController();
+  const timer = setTimeout(() => { try { ac.abort(); } catch {} }, maxMs);
+  let firstTokenMs = 0;
+  let reply = '';
+  let sawError = '';
+  try {
+    const r = await fetch(`http://${CFG.host}:${CFG.port}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'user', content: '用一句话介绍你自己' }],
+        stream: true,
+      }),
+      signal: ac.signal,
+    });
+    if (!r.ok) {
+      const txt = await r.text().catch(() => '');
+      return { ok: false, firstTokenMs: 0, latencyMs: Date.now() - t0, reply: '', error: 'HTTP ' + r.status + ' · ' + txt.slice(0, 120) };
+    }
+    if (!r.body) {
+      return { ok: false, firstTokenMs: 0, latencyMs: Date.now() - t0, reply: '', error: '网关未返回数据流' };
+    }
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    let firstTimer = null;
+    // 首字超时独立于整体超时：到点还没拿到首字就中止
+    firstTimer = setTimeout(() => { if (!firstTokenMs) { sawError = `首字超时（>${Math.round(firstTimeoutMs/1000)}s 无输出）`; try { ac.abort(); } catch {} } }, firstTimeoutMs);
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line.startsWith('data:')) continue;
+          const data = line.slice(5).trim();
+          if (!data || data === '[DONE]') continue;
+          let j = null; try { j = JSON.parse(data); } catch { continue; }
+          const piece = String(j?.choices?.[0]?.delta?.content || '');
+          if (piece) {
+            if (!firstTokenMs) { firstTokenMs = Date.now() - t0; clearTimeout(firstTimer); }
+            reply += piece;
+          }
+        }
+      }
+    } finally {
+      clearTimeout(firstTimer);
+    }
+    reply = reply.trim();
+    const low = reply.toLowerCase();
+    const errMark = /\[上游错误\]|鉴权失败|authentication|invalid.*(token|key|model)|overload|rate.?limit|参数错误|01000001|错误|失败|userid.*不一致/i;
+    if (sawError) return { ok: false, firstTokenMs, latencyMs: Date.now() - t0, reply, error: sawError };
+    if (errMark.test(low)) return { ok: false, firstTokenMs, latencyMs: Date.now() - t0, reply, error: reply.slice(0, 140) };
+    if (!firstTokenMs) return { ok: false, firstTokenMs: 0, latencyMs: Date.now() - t0, reply, error: '未收到任何输出（首字超时）' };
+    if (!reply) return { ok: false, firstTokenMs, latencyMs: Date.now() - t0, reply, error: '收到首字但正文为空' };
+    return { ok: true, firstTokenMs, latencyMs: Date.now() - t0, reply: reply.slice(0, 200), error: '' };
+  } catch (e) {
+    const reason = e?.name === 'AbortError'
+      ? (sawError || (firstTokenMs ? `响应超时（>${Math.round(maxMs/1000)}s）` : `首字超时（>${Math.round(firstTimeoutMs/1000)}s 无输出）`))
+      : (e?.message || '请求失败');
+    return { ok: false, firstTokenMs, latencyMs: Date.now() - t0, reply, error: String(reason).slice(0, 160) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function refreshUpstreamModels(force = false) {
   if (!force && upstreamModels.length && Date.now() - upstreamModelsAt < MODEL_TTL) return upstreamModels;
   try {
@@ -3853,6 +3939,18 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    // ===== 【单模型流式测速】=====
+    // 配置页「开始测试」用；与一键测速共用 probeStreamFirstToken，口径一致。
+    // GET /api/chat-probe?model=xxx  未指定 model 时用配置默认模型。
+    if (p === '/api/chat-probe') {
+      const model = String(u.searchParams.get('model') || '').trim() || CFG.model;
+      if (CFG.channel === 'custom') {
+        // 自定义通道：外部模型直接打上游，不经本地网关（网关 custom 透传也可，但直接更快）
+      }
+      const r = await probeStreamFirstToken(model, { firstTimeoutMs: 20000 });
+      return json(res, 200, { ...r, model });
+    }
+
     // ===== 【一键测速全部模型】=====
     // 遍历所有渠道的所有模型，逐个发最小真实对话请求，给出延迟与失败原因。
     // 前端调用：GET /api/bench-models?limit=60&timeout=15
@@ -3900,47 +3998,30 @@ const server = http.createServer(async (req, res) => {
         }
         if (!got && CFG.upstreamModel) add(CFG.upstreamModel, 'custom', CFG.upstreamModel);
       } else {
-        // 中国移动：本账号可用列表优先，其次内置表
+        // 中国移动：只测「本账号实际可切换」的模型（modelList）。
+        // 【修复一键测速大面积失败】旧版把内置表 MODELS 也混进来，其中大量是目录里
+        // available:false 的不可切换模型，切模型会返回 01000001 参数错误 → 全部判失败。
+        // 现在只测可用列表；仅当上游拉取失败、一个都没有时，才退回内置表兜底。
         try {
           const c = await fetchModelConfig();
           (c.modelList || []).forEach((m) => add(m.modelType, 'mcloud', m.description || m.modelType));
         } catch (e) {}
-        MODELS.forEach((m) => add(m.code, 'mcloud', m.name));
+        if (!targets.length) MODELS.forEach((m) => add(m.code, 'mcloud', m.name));
       }
       targets = targets.slice(0, limit);
-      if (!targets.length) return json(res, 200, { ok: false, error: '未枚举到任何模型（请检查渠道是否启用/密钥是否有效）', results: [] });
+      if (!targets.length) return json(res, 200, { ok: false, error: '未枚举到任何可用模型（请检查令牌与 userId 配置）', results: [] });
 
-      // 2) 单个模型测速：经本地网关发非流式最小请求
+      // 2) 单个模型测速：统一走 probeStreamFirstToken（流式，测首字耗时）
       const testOne = async (t) => {
-        const t0 = Date.now();
-        const ac = new AbortController();
-        const timer = setTimeout(() => { try { ac.abort(); } catch {} }, timeoutMs);
-        try {
-          const r = await fetch('http://' + CFG.host + ':' + CFG.port + '/v1/chat/completions', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ model: t.id, messages: [{ role: 'user', content: '只回复两个字：正常' }], stream: false, max_tokens: 16 }),
-            signal: ac.signal,
-          });
-          const txt = await r.text();
-          let j = null; try { j = JSON.parse(txt); } catch {}
-          const first = j?.choices?.[0];
-          const content = String(first?.message?.content || first?.message?.reasoning || '').trim();
-          const errMsg = j?.error?.message || (typeof j?.error === 'string' ? j.error : '');
-          const errMark = /\[上游错误\]|鉴权失败|authentication|invalid.*(token|key|model)|overload|rate.?limit|参数错误|01000001|错误|失败/i;
-          const latencyMs = Date.now() - t0;
-          if (!r.ok || errMsg || (content && errMark.test(content))) {
-            const reason = errMsg || (content ? content.slice(0, 120) : ('HTTP ' + r.status + ' · ' + txt.slice(0, 100)));
-            return { ...t, ok: false, latencyMs, error: String(reason).slice(0, 160) };
-          }
-          if (!content) return { ...t, ok: false, latencyMs, error: '响应正文为空（HTTP ' + r.status + '）' };
-          return { ...t, ok: true, latencyMs, preview: content.slice(0, 40) };
-        } catch (e) {
-          const reason = e.name === 'AbortError' ? ('超时（>' + Math.round(timeoutMs / 1000) + 's）') : e.message;
-          return { ...t, ok: false, latencyMs: Date.now() - t0, error: String(reason).slice(0, 160) };
-        } finally {
-          clearTimeout(timer);
-        }
+        const r = await probeStreamFirstToken(t.id, { firstTimeoutMs: 20000 });
+        return {
+          ...t,
+          ok: r.ok,
+          firstTokenMs: r.firstTokenMs,
+          latencyMs: r.latencyMs,
+          preview: r.reply ? r.reply.slice(0, 40) : '',
+          error: r.error || '',
+        };
       };
 
       // 3) 并发执行：mcloud 串行（账号级切模型），外部渠道并发 4
@@ -3959,10 +4040,12 @@ const server = http.createServer(async (req, res) => {
       }
       const okCount = results.filter((x) => x && x.ok).length;
       const okLat = results.filter((x) => x && x.ok).map((x) => x.latencyMs).sort((a, b) => a - b);
+      const okFirst = results.filter((x) => x && x.ok && x.firstTokenMs).map((x) => x.firstTokenMs).sort((a, b) => a - b);
       return json(res, 200, {
         ok: true,
         total: results.length, okCount, failCount: results.length - okCount,
         avgMs: okLat.length ? Math.round(okLat.reduce((a, b) => a + b, 0) / okLat.length) : 0,
+        avgFirstMs: okFirst.length ? Math.round(okFirst.reduce((a, b) => a + b, 0) / okFirst.length) : 0,
         minMs: okLat.length ? okLat[0] : 0,
         maxMs: okLat.length ? okLat[okLat.length - 1] : 0,
         elapsedMs: Date.now() - started,

@@ -300,9 +300,10 @@ public class AppBridge {
                     c = (HttpURLConnection) new URL(base + path).openConnection();
                     c.setRequestMethod(method);
                     c.setConnectTimeout(8000);
-                    // 深度诊断(/health?deep=1)含真实对话放宽到 60s；一键测全部模型可能串行几十个 → 240s
+                    // 深度诊断(/health?deep=1)含真实对话放宽到 60s；流式测速（单模型/全部）最长 45s/240s
                     int readTimeout = 30000;
                     if (path.indexOf("deep=1") >= 0) readTimeout = 60000;
+                    if (path.indexOf("chat-probe") >= 0) readTimeout = 60000;
                     if (path.indexOf("bench-models") >= 0) readTimeout = 240000;
                     c.setReadTimeout(readTimeout);
                     c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
