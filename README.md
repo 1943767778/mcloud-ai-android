@@ -32,7 +32,19 @@
 
 仓库地址：[https://github.com/1943767778/mcloud-ai-android](https://github.com/1943767778/mcloud-ai-android)
 
-发布新版本时，只需更新仓库根目录的 `version.json`（`versionCode` 递增、`apkUrl` 指向 Release 资产），并在 GitHub Release 上传同名 APK 即可。客户端下次检查更新会提示。
+### 发布流程（每次改完代码务必执行）
+
+**一律用 `release.sh` 一键发布**，避免漏传最新版：
+
+```bash
+GH_TOKEN=你的token ./release.sh
+# 或指定版本号与说明：
+GH_TOKEN=你的token ./release.sh 2.2.0 "本次修复说明"
+```
+
+它会自动完成 5 步：① 构建签名 APK → ② 把真实体积写回 `version.json` → ③ 复制到 `/workspace/MCloudAI.apk` → ④ 提交推送源码 → ⑤ 上传 APK 到对应 Release（已存在则覆盖同名资产）。
+
+版本号以 **`AndroidManifest.xml` 的 `versionCode`/`versionName` 为唯一真相源**；发布前记得把它递增，并同步 `BuildConfig.java`、`AppBridge.getVersion()` 和 UI 里的显示版本。`version.json` 的 `apkUrl` 固定指向 `releases/latest/download/MCloudAI.apk`，会自动跟随最新 Release，无需手改。客户端下次检查更新即可提示。
 
 ## 它替你做了哪些终端操作
 

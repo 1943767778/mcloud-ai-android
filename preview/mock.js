@@ -25,7 +25,7 @@
     }, 160);
   }
   window.Native = {
-    getVersion: function () { return '2.1.0'; },
+    getVersion: function () { return '2.2.0'; },
     getRuntimeInfo: function () { return JSON.stringify({ abi: 'arm64-v8a', sdk: 33, libDir: '/data/app/lib/arm64', workDir: '/data/user/0/com.mc.proxy/files/proxy' }); },
     getConfig: function () { return JSON.stringify(cfg); },
     saveConfig: function (s) { try { cfg = JSON.parse(s); } catch (e) {} return true; },
@@ -34,7 +34,7 @@
     resolveUserId: function () { if (!cfg.userId) cfg.userId = 'preview-user'; return cfg.userId || 'preview-user'; },
     openTokenLogin: function () { alert('预览模式：真机上会打开云盘网页登录页'); },
     fetchModelsDirect: function (id) { cb(id, { ok: true, models: DEMO_MODELS, userId: cfg.userId, source: 'upstream-direct' }); },
-    checkUpdate: function (id) { cb(id, { ok: true, proxy: 'https://gh-proxy.com/', localVersion: '2.1.0', remoteVersion: '2.2.0', hasUpdate: true, changelog: '1. 新增自动检查更新\n2. 支持 gh 代理自动测速选优\n3. 修复若干体验问题', apkUrl: 'https://github.com/1943767778/mcloud-ai-android/releases/download/v2.2.0/MCloudAI.apk', apkSize: 35651584, publishedAt: '2026-12-04' }); },
+    checkUpdate: function (id) { cb(id, { ok: true, proxy: 'https://gh-proxy.com/', localVersion: '2.2.0', remoteVersion: '2.3.0', hasUpdate: true, changelog: '1. 新增自动检查更新\n2. 支持 gh 代理自动测速选优\n3. 修复若干体验问题', apkUrl: 'https://github.com/1943767778/mcloud-ai-android/releases/download/v2.2.0/MCloudAI.apk', apkSize: 35651584, publishedAt: '2026-12-04' }); },
     benchmarkProxies: function (id) { cb(id, { best: 'https://gh-proxy.com/', bestLatency: 320, nodes: [
       { name: 'gh-proxy.com', prefix: 'https://gh-proxy.com/', latency: 320, ok: true },
       { name: 'ghproxy.cn', prefix: 'https://ghproxy.cn/', latency: 760, ok: true },

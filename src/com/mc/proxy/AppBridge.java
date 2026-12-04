@@ -54,7 +54,7 @@ public class AppBridge {
     /* ---------- 基础 ---------- */
 
     @JavascriptInterface
-    public String getVersion() { return "2.1.0"; }
+    public String getVersion() { return "2.2.0"; }
 
     @JavascriptInterface
     public String getRuntimeInfo() {

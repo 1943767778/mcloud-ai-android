@@ -1,7 +1,7 @@
 {
-  "versionCode": 3,
-  "versionName": "2.1.0",
-  "changelog": "首个支持自动更新的版本：\n- 模型列表独立通道获取\n- 会话历史持久化\n- 消息编辑与删除\n- 内置多代理自动测速选优",
+  "versionCode": 4,
+  "versionName": "2.2.0",
+  "changelog": "v2.2.0 修复：\n- userId 独立持久化，重进软件不再丢失、无需手动补全\n- 抓到令牌后后台自动补全 userId，成功即停\n- 令牌配置改为网页抓取/手动粘贴二选一弹窗\n- 修复 Node fetch 自签名证书报错\n（v2.1 已有：模型独立通道、会话持久化、消息编辑删除、自动更新多代理测速）",
   "apkUrl": "https://github.com/1943767778/mcloud-ai-android/releases/latest/download/MCloudAI.apk",
   "apkSize": 35415665,
   "publishedAt": "2026-12-04"

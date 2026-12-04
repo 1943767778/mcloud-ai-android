@@ -340,7 +340,7 @@
     updStatus('正在检查更新（自动选最优节点）…');
     $('#updateInfo').className = 'update-info';
     var id = cbOnce(function (r) {
-      if (!r || !r.ok) { updStatus('当前版本 v2.1.0'); toast((r && r.message) || '检查失败', 'bad'); return; }
+      if (!r || !r.ok) { updStatus('当前版本 v2.2.0'); toast((r && r.message) || '检查失败', 'bad'); return; }
       var v = r.remoteVersion || '?';
       if (r.hasUpdate) {
         updStatus('发现新版本 <span class="new">v' + esc(v) + '</span> · 当前 v' + esc(r.localVersion));
