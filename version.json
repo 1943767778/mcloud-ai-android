@@ -1,9 +1,9 @@
 {
-  "versionCode": 9,
-  "versionName": "2.6.1",
+  "versionCode": 10,
+  "versionName": "2.7.0",
   "changelog": "v2.6.1 修复：\n- 修复下载599B就提示完成、安装包损坏的问题\n- 发布时自动计算APK的SHA-256写入version.json\n- 下载后三重校验：文件大小吻合 + ZIP魔数(PK) + SHA-256一致\n- 校验失败自动删除坏包并明确报错，不再提示安装",
   "apkUrl": "https://github.com/1943767778/mcloud-ai-android/releases/latest/download/MCloudAI.apk",
   "apkSize": 35432049,
   "publishedAt": "2026-12-04",
-  "sha256": "e17818fcd6089245355d378c539a973ce9ea371b242e43c5d5986f4fb431d796"
+  "sha256": "efc5baa57896148c78f9c730ba68120bfae2c3f22670fdc9c961c042d42dd04a"
 }

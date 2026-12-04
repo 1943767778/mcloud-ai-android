@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#0A0D14">
-<title>云犀网关</title>
+<title>王靖博网关</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body data-theme="dark">
@@ -48,7 +48,7 @@
   <header class="topbar">
     <div class="brand">
       <div class="brand-mark"><svg><use href="#i-spark"/></svg></div>
-      <div class="brand-text"><strong>云犀网关</strong><span>MCLOUD AI PROXY</span></div>
+      <div class="brand-text"><strong>王靖博网关</strong><span>WJB AI GATEWAY</span></div>
     </div>
     <div class="top-actions">
       <button id="statusChip" class="status-chip" type="button"><i class="status-dot"></i><span id="statusText">检测中</span></button>
@@ -227,19 +227,25 @@
       <div class="scroll">
         <div class="page-head"><h2>模型源</h2><p>免费 · 开源 · 凭证只留本机</p></div>
         <div class="src-note">
-          <strong>原理</strong>：下面这些是<strong>开源免费反代</strong>，跑在你自己的电脑/服务器上，用你自己的网页账号登录（无需 API Key），对外提供 OpenAI 兼容接口。App 填它的地址即可切换平台。<strong>凭证全程留在本机，不经过任何第三方中转</strong>。
-        </div>
-        <div class="src-warn">
-          ⚠ 手机 App 内无法运行它们（需要 Chrome 自动化登录）。请在电脑上搭建，再把局域网地址填进「配置 → 自定义上游」。网页端调用有风控，建议用次要账号、别高频。
+          <strong>原理</strong>：第 ① 类是<strong>手机直连免费池</strong>——纯云端接口，App 直接调用，无需电脑、无需登录、无需 API Key，已在手机端实测可用。第 ② 类是<strong>开源反代</strong>，需跑在你自己的电脑/服务器上，用网页账号登录（无需 API Key），对外提供 OpenAI 兼容接口。<strong>凭证全程留在本机，不经过任何第三方中转</strong>。
         </div>
 
         <div class="group">
-          <div class="group-title"><svg><use href="#i-key"/></svg>① 账号登录型反代（无需 API Key）</div>
+          <div class="group-title"><svg><use href="#i-spark"/></svg>① 手机直连免费池（免登录 / 免 Key / 已实测）</div>
+          <div id="directSourceList"></div>
+        </div>
+
+        <div class="group">
+          <div class="group-title"><svg><use href="#i-key"/></svg>② 账号登录型反代（需电脑搭建，无需 API Key）</div>
           <div id="proxySourceList"></div>
         </div>
 
+        <div class="src-warn">
+          ⚠ 第 ② 类反代需要 Chrome 自动化登录，手机 App 内跑不起来。请在电脑上搭建，再把局域网地址填进「配置 → 自定义上游」。网页端调用有风控，建议用次要账号、别高频。第 ① 类免费池可直接用。
+        </div>
+
         <div class="group">
-          <div class="group-title"><svg><use href="#i-spark"/></svg>② 官方免费额度（需免费 Key）</div>
+          <div class="group-title"><svg><use href="#i-spark"/></svg>③ 官方免费额度（需免费 Key）</div>
           <div id="officialSourceList"></div>
         </div>
 
@@ -255,6 +261,19 @@
       </div>
     </section>
 
+    <section id="page-group" class="page">
+      <div class="page-head"><h2>模型分区</h2><p>把多个模型归为一组，对外暴露 g1/auto 虚拟模型</p></div>
+      <div class="src-note">
+        分区把不同来源的模型归到一组，对外表现为 <b>g1/auto</b>（自动轮换）与 <b>g1/模型名</b>。客户端调用时网关会映射到组内真实模型。<b>保存后需重启代理生效</b>。
+      </div>
+      <div class="grp-bar">
+        <span class="pick-info" id="grpInfo">已启用 0 / 0</span>
+        <span class="pick-spacer"></span>
+        <button class="mini-btn primary" id="grpCreate" type="button">+ 新建分区</button>
+      </div>
+      <div id="groupList"></div>
+    </section>
+
     <section id="page-logs" class="page">
       <div class="page-head"><h2>运行日志</h2><p>Node 代理的标准输出与错误</p></div>
       <div class="log-meta">
@@ -267,31 +286,6 @@
       <pre id="logOut" class="log-box grow">等待日志…</pre>
     </section>
 
-    <section id="page-chat" class="page">
-      <div class="chat-head">
-        <button id="sessionBtn" class="ghost-btn" type="button"><svg><use href="#i-menu"/></svg>对话</button>
-        <button id="modelBtn" class="model-chip" type="button"><svg><use href="#i-bolt"/></svg><span id="chatModel">默认模型</span><svg class="chev"><use href="#i-chevron"/></svg></button>
-        <button id="newChatBtn" class="ghost-btn" type="button"><svg><use href="#i-plus"/></svg>新对话</button>
-      </div>
-      <div id="messages" class="messages">
-        <div class="hero" id="hero">
-          <div class="hero-mark"><svg><use href="#i-spark"/></svg></div>
-          <h1>你好，我是云犀</h1>
-          <p>网关就在本机运行<br>数据不经过第三方</p>
-          <div class="suggestions">
-            <button class="suggest" data-q="用通俗的话解释一下什么是 OpenAI 兼容接口">解释 OpenAI 兼容接口</button>
-            <button class="suggest" data-q="帮我写一段 Python 读取本地文件的代码">写一段 Python 代码</button>
-          </div>
-        </div>
-      </div>
-      <div class="composer-wrap">
-        <div class="composer">
-          <textarea id="input" rows="1" placeholder="给云犀发消息…" autocomplete="off"></textarea>
-          <button id="sendBtn" class="send-btn" type="button"><svg><use href="#i-send"/></svg></button>
-        </div>
-      </div>
-    </section>
-
   </main>
 
   <nav class="tabbar">
@@ -301,18 +295,8 @@
     <button class="tab" data-page="logs" type="button"><svg><use href="#i-file"/></svg><span>日志</span></button>
     <button class="tab" data-page="usage" type="button"><svg><use href="#i-bolt"/></svg><span>用量</span></button>
     <button class="tab" data-page="source" type="button"><svg><use href="#i-globe"/></svg><span>模型源</span></button>
-    <button class="tab" data-page="chat" type="button"><svg><use href="#i-chat"/></svg><span>聊天</span></button>
+    <button class="tab" data-page="group" type="button"><svg><use href="#i-server"/></svg><span>分区</span></button>
   </nav>
-</div>
-
-<!-- 会话抽屉 -->
-<div id="sessionDrawer" class="drawer" aria-hidden="true">
-  <div class="drawer-mask" data-close="session"></div>
-  <div class="drawer-panel">
-    <div class="drawer-head"><strong>历史对话</strong><button class="icon-btn" data-close="session" type="button">✕</button></div>
-    <button id="drawerNew" class="primary-btn" type="button"><svg><use href="#i-plus"/></svg>新建对话</button>
-    <div id="sessionList" class="session-list"></div>
-  </div>
 </div>
 
 <!-- 模型选择弹窗 -->
@@ -320,23 +304,14 @@
   <div class="drawer-mask" data-close="model"></div>
   <div class="sheet-panel">
     <div class="drawer-head"><strong>选择模型</strong><button class="icon-btn" data-close="model" type="button">✕</button></div>
-    <p class="sheet-tip">从上游实时拉取（独立通道，无需启动代理）</p>
-    <button id="reloadModels" class="mini-btn" type="button"><svg><use href="#i-refresh"/></svg>刷新列表</button>
-    <div id="modelList" class="model-list"><div class="loading">加载中…</div></div>
-  </div>
-</div>
-
-<!-- 消息编辑弹窗 -->
-<div id="editSheet" class="sheet" aria-hidden="true">
-  <div class="drawer-mask" data-close="edit"></div>
-  <div class="sheet-panel">
-    <div class="drawer-head"><strong>编辑消息</strong><button class="icon-btn" data-close="edit" type="button">✕</button></div>
-    <textarea id="editText" class="edit-input" rows="6"></textarea>
-    <div class="edit-actions">
-      <button id="editSave" class="soft-btn" type="button">普通保存</button>
-      <button id="editResend" class="primary-btn" type="button"><svg><use href="#i-send"/></svg>编辑并重发</button>
+    <p class="sheet-tip">点模型名 = 设为默认；勾选框 = 是否暴露给 /v1/models（保存后重启代理生效）</p>
+    <div class="pick-actions-mini">
+      <button id="reloadModels" class="mini-btn" type="button"><svg><use href="#i-refresh"/></svg>刷新</button>
+      <button id="pickAll" class="mini-btn" type="button">全选</button>
+      <button id="pickNone" class="mini-btn" type="button">全不选</button>
+      <button id="pickSave" class="mini-btn primary" type="button">保存勾选</button>
     </div>
-    <p class="sheet-tip">「编辑并重发」会舍弃该消息之后的所有回复，用新内容重新提问</p>
+    <div id="modelList" class="model-list"><div class="loading">加载中…</div></div>
   </div>
 </div>
 

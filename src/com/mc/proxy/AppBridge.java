@@ -31,10 +31,6 @@ public class AppBridge {
     private final Activity activity;
     private final WebView web;
     private final ExecutorService pool = Executors.newCachedThreadPool();
-    private volatile HttpURLConnection active;
-    private volatile InputStream activeIn;
-    private volatile String activeCb;
-    private volatile int generation = 0;
 
     public AppBridge(Activity a, WebView w) {
         activity = a;
@@ -79,7 +75,7 @@ public class AppBridge {
     public void copy(final String text) {
         try {
             ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("云犀", text == null ? "" : text));
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("王靖博", text == null ? "" : text));
             web.post(new Runnable() {
                 public void run() { Toast.makeText(activity, "已复制", Toast.LENGTH_SHORT).show(); }
             });
@@ -142,11 +138,6 @@ public class AppBridge {
             }
         });
     }
-
-    /* ---------- 会话存储 ---------- */
-
-    @JavascriptInterface
-    public String sessions(String action, String payload) { return Core.sessionAction(action, payload); }
 
     /* ---------- 代理进程 ---------- */
 
@@ -321,77 +312,6 @@ public class AppBridge {
                 } finally { if (c != null) c.disconnect(); }
             }
         });
-    }
-
-    @JavascriptInterface
-    public void chat(final String payload, final String cb) {
-        final int gen = ++generation;
-        activeCb = cb;
-        pool.execute(new Runnable() {
-            public void run() {
-                HttpURLConnection c = null;
-                InputStream is = null;
-                try {
-                    JSONObject cfg = Core.config();
-                    String base = "http://" + cfg.optString("host", "127.0.0.1") + ":" + cfg.optInt("port", 8787);
-                    c = (HttpURLConnection) new URL(base + "/v1/chat/completions").openConnection();
-                    active = c;
-                    c.setRequestMethod("POST");
-                    c.setDoOutput(true);
-                    c.setConnectTimeout(10000);
-                    c.setReadTimeout(0);
-                    c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-                    c.setRequestProperty("Accept", "text/event-stream");
-                    String key = cfg.optString("apiKey", "");
-                    if (!key.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + key);
-                    OutputStream os = c.getOutputStream();
-                    os.write(payload.getBytes("UTF-8"));
-                    os.close();
-                    int status = c.getResponseCode();
-                    is = status >= 400 ? c.getErrorStream() : c.getInputStream();
-                    activeIn = is;
-                    if (status >= 400) {
-                        emit(cb, obj("type", "error", "message", "HTTP " + status + " · " + readAll(is)));
-                        return;
-                    }
-                    BufferedReader br = new BufferedReader(new InputStreamReader(is, "UTF-8"));
-                    String line;
-                    while ((line = br.readLine()) != null) {
-                        if (gen != generation) break;
-                        if (line.startsWith("data:")) {
-                            String data = line.substring(5).trim();
-                            if ("[DONE]".equals(data)) {
-                                // 收到结束帧：立即回 done 并跳出，不再阻塞等待连接关闭
-                                if (gen == generation) emit(cb, obj("type", "done"));
-                                break;
-                            }
-                            if (!data.isEmpty()) emit(cb, obj("type", "data", "data", data));
-                        }
-                    }
-                    if (gen == generation) emit(cb, obj("type", "done"));
-                } catch (Exception e) {
-                    if (gen == generation) emit(cb, obj("type", "error", "message", String.valueOf(e.getMessage())));
-                } finally {
-                    if (gen == generation) { active = null; activeIn = null; activeCb = null; }
-                    if (is != null) { try { is.close(); } catch (Exception ignored) {} }
-                    if (c != null) c.disconnect();
-                }
-            }
-        });
-    }
-
-    @JavascriptInterface
-    public void cancel() {
-        generation++;
-        // 立即通知前端结束（前端收到 cancelled 会立刻收尾，不等读取线程）
-        String cb = activeCb;
-        if (cb != null) emit(cb, obj("type", "cancelled"));
-        // 强制关闭输入流，打断阻塞中的 readLine()
-        InputStream in = activeIn;
-        if (in != null) { try { in.close(); } catch (Exception ignored) {} }
-        HttpURLConnection c = active;
-        if (c != null) { try { c.disconnect(); } catch (Exception ignored) {} }
-        active = null; activeIn = null; activeCb = null;
     }
 
     /* ---------- 账户与连通性测试（异步） ---------- */

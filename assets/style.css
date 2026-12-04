@@ -1,4 +1,4 @@
-/* ===== 云犀网关 · 现代 UI ===== */
+/* ===== 王靖博网关 · 现代 UI ===== */
 :root {
   --bg: #0a0d14; --bg-2: #0e1320;
   --surface: rgba(24,31,48,.72); --surface-solid: #161d2c; --surface-2: #1d2638;
@@ -363,3 +363,39 @@ body[data-theme="light"] .switch i { background:#fff; transform:translateX(18px)
 .src-cmds { display:flex; flex-wrap:wrap; gap:6px; }
 .src-cmd { font:11px/1.4 ui-monospace,Menlo,monospace; background:var(--surface); border:1px solid var(--line); color:var(--text); border-radius:8px; padding:6px 9px; cursor:pointer; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .src-go { margin-left:auto; }
+
+/* 免费池测速状态 */
+.src-probe { font-size:11px; min-height:14px; margin:0 0 8px; }
+.probe-wait { color:var(--text-3); }
+.probe-good { color:#16a34a; font-weight:600; }
+.probe-mid  { color:#d97706; font-weight:600; }
+.probe-bad  { color:#dc2626; font-weight:600; }
+.probe-sample { font-size:10px; color:var(--text-3); margin-top:3px; line-height:1.5; word-break:break-all; }
+.src-speed { color:var(--accent-2); }
+
+/* 模型勾选暴露 */
+.pick-actions-mini { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 10px; }
+.pick-actions-mini .mini-btn { flex:1; min-width:64px; }
+.pick-actions-mini .mini-btn.primary { color:var(--accent-2); }
+.pick-actions-mini .mini-btn.dirty { border-color:var(--warn); color:var(--warn); font-weight:700; }
+.mi-check { flex:none; display:flex; align-items:center; padding:0 4px; cursor:pointer; }
+.mi-check input { width:16px; height:16px; accent-color:var(--accent-2); cursor:pointer; }
+
+/* 模型分区管理 */
+.grp-bar { display:flex; align-items:center; gap:8px; margin:0 0 12px; }
+.pick-spacer { flex:1; }
+.grp-card { background:var(--surface); border:1px solid var(--line); border-radius:13px; padding:12px; margin-bottom:10px; }
+.grp-card-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
+.grp-toggle { display:flex; align-items:center; gap:4px; font-size:12px; color:var(--text); white-space:nowrap; }
+.grp-toggle input { accent-color:var(--accent-2); }
+.grp-name { flex:1; min-width:100px; }
+.grp-short { width:70px; text-align:center; }
+.grp-del { background:transparent; border:1px solid var(--line); color:var(--bad); border-radius:8px; padding:5px 9px; font-size:11px; cursor:pointer; }
+.grp-models { display:flex; flex-direction:column; gap:6px; margin-bottom:10px; }
+.grp-model { display:flex; align-items:center; gap:6px; background:var(--bg); border-radius:8px; padding:6px 8px; }
+.grp-model input[type=checkbox] { accent-color:var(--accent-2); }
+.gm-id { flex:1; font-size:11px; font-family:ui-monospace,Menlo,monospace; color:var(--text-2); word-break:break-all; }
+.gm-alias { width:90px; font-size:11px; padding:4px 6px; }
+.gm-del { background:transparent; border:0; color:var(--bad); cursor:pointer; font-size:13px; }
+.grp-add-row { display:flex; gap:6px; }
+.grp-add-row input { flex:1; font-size:11px; }

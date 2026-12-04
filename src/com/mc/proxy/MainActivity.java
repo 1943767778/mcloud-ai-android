@@ -12,7 +12,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
-/** 云犀网关 —— 把 mcloud-ai-proxy 变成无需 Termux 的 Android 应用。 */
+/** 王靖博网关 —— 把 mcloud-ai-proxy 变成无需 Termux 的 Android 应用。 */
 public class MainActivity extends Activity {
 
     private WebView web;

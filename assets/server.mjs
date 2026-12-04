@@ -66,6 +66,10 @@ function loadConfig() {
     upstreamBase: String(f.upstreamBase || '').replace(/\/+$/, ''),
     upstreamKey: String(f.upstreamKey || ''),
     upstreamModel: String(f.upstreamModel || ''),
+    // 勾选暴露给 /v1/models 的模型 id 列表；null=未配置(暴露全部)，[]=全不选(不暴露任何)
+    visibleModels: Array.isArray(f.visibleModels) ? f.visibleModels : null,
+    // 模型分区：[{name, short, enabled, models:[{id, alias?, enabled?}]}]
+    groups: Array.isArray(f.groups) ? f.groups : [],
   };
 }
 
@@ -460,6 +464,22 @@ async function refreshUpstreamModels(force = false) {
 const resolveModel = (n) => {
   if (!n) return CFG.model;
   const raw = String(n).trim();
+  // 分区虚拟模型：{短名}/{别名或auto} → 组内真实模型 id
+  const slash = raw.indexOf('/');
+  if (slash > 0) {
+    const short = raw.slice(0, slash);
+    const which = raw.slice(slash + 1).trim();
+    const grp = (CFG.groups || []).find((g) => g.enabled !== false && g.short === short);
+    if (grp && Array.isArray(grp.models)) {
+      const active = grp.models.filter((m) => m.enabled !== false && m.id);
+      if (active.length) {
+        let hit = null;
+        if (which.toLowerCase() === 'auto') hit = active[0];
+        else hit = active.find((m) => m.id === which || (m.alias && m.alias === which));
+        if (hit) return ALIAS.get(String(hit.id).toLowerCase()) || hit.id;
+      }
+    }
+  }
   return ALIAS.get(raw.toLowerCase()) || raw;
 };
 
@@ -3643,6 +3663,37 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    // 免费池探测：经网关代理请求上游 /models，规避 WebView 跨域限制。
+    // 安全：仅允许白名单域名，防止被当作开放代理探测任意地址。
+    if (p === '/api/probe') {
+      const target = u.searchParams.get('url') || '';
+      const allow = ['api.kilo.ai', 'api.llm7.io', 'oai.endpoints.kepler.ai.cloud.ovh.net',
+        'blockrun.ai', 'opencode.ai', 'text.pollinations.ai', 'api.openrouter.ai',
+        'api.groq.com', 'api.cerebras.ai', 'models.github.ai'];
+      let host = '';
+      try { host = new URL(target).hostname; } catch (e) {}
+      if (!target || !allow.includes(host)) return json(res, 400, { ok: false, error: '域名不在允许列表' });
+      const t0 = Date.now();
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 12000);
+      try {
+        const r = await fetch(target, { signal: ac.signal, headers: { accept: 'application/json' } });
+        const txt = await r.text();
+        clearTimeout(timer);
+        let count = 0, sample = [];
+        try {
+          const j = JSON.parse(txt);
+          const arr = Array.isArray(j) ? j : (j.data || j.models || []);
+          count = arr.length;
+          sample = arr.slice(0, 5).map((m) => typeof m === 'string' ? m : (m.id || m.name || ''));
+        } catch (e) {}
+        return json(res, 200, { ok: r.ok, status: r.status, latencyMs: Date.now() - t0, count, sample });
+      } catch (e) {
+        clearTimeout(timer);
+        return json(res, 200, { ok: false, error: e.name === 'AbortError' ? '超时（>12s）' : e.message, latencyMs: Date.now() - t0 });
+      }
+    }
+
     // 本地设置页：手机打开 http://127.0.0.1:8787/setup，把抓到的任意文本粘进去即可。
     // 只允许回环地址访问（同机浏览器），避免局域网内被随意改凭据。
     if (p === '/setup' && req.method === 'GET') {
@@ -3781,7 +3832,11 @@ document.getElementById('s').onclick=async()=>{
           const h = CFG.upstreamKey ? { authorization: 'Bearer ' + CFG.upstreamKey } : {};
           const r = await fetch(CFG.upstreamBase.replace(/\/+$/, '') + '/models', { headers: h });
           const j = await r.json();
-          const data = (j.data || []).map((m) => ({ id: m.id, object: 'model', owned_by: m.owned_by || 'custom', display_name: m.id }));
+          let data = (j.data || []).map((m) => ({ id: m.id, object: 'model', owned_by: m.owned_by || 'custom', display_name: m.id }));
+          if (Array.isArray(CFG.visibleModels)) {
+            const picked = new Set(CFG.visibleModels.map((x) => String(x).toLowerCase()));
+            data = data.filter((m) => picked.has(String(m.id || '').toLowerCase()));
+          }
           return json(res, 200, { object: 'list', data, source: 'custom' });
         } catch (e) {
           return json(res, 200, { object: 'list', data: [], source: 'custom', error: e.message });
@@ -3852,7 +3907,29 @@ document.getElementById('s').onclick=async()=>{
       }
       // 九天大模型：models.dev 无对应 id，且用户 2026-11-20 明确要求下架，不再对外提供。
       // （resolveModel 仍认 jiutian，老客户端手里的旧配置不会立刻断。）
-      const visible = list.filter((m) => m.id !== 'jiutian');
+      let visible = list.filter((m) => m.id !== 'jiutian');
+      // 模型分区：为每个启用的分区暴露 {short}/auto 与 {short}/{别名} 虚拟模型
+      for (const g of (CFG.groups || [])) {
+        if (g.enabled === false || !g.short) continue;
+        const active = (g.models || []).filter((m) => m.enabled !== false && m.id);
+        if (!active.length) continue;
+        visible.push({ id: `${g.short}/auto`, object: 'model', owned_by: 'group', display_name: `${g.name || g.short} · 自动轮换` });
+        for (const m of active) {
+          const label = m.alias || m.id;
+          visible.push({ id: `${g.short}/${label}`, object: 'model', owned_by: 'group', display_name: `${g.name || g.short} · ${label}` });
+        }
+      }
+      // 勾选暴露：配置了 visibleModels 时只保留被勾选的（别名 id 与真实 id 都算命中）
+      if (Array.isArray(CFG.visibleModels)) {
+        const picked = new Set(CFG.visibleModels.map((x) => String(x).toLowerCase()));
+        visible = visible.filter((m) => {
+          if (m.owned_by === 'group') return true; // 分区虚拟模型始终可见
+          const id = String(m.id || '').toLowerCase();
+          if (picked.has(id)) return true;
+          const alias = CATALOG_ALIAS[id];
+          return alias && picked.has(String(alias[0]).toLowerCase());
+        });
+      }
       return json(res, 200, {
         object: 'list',
         data: visible,

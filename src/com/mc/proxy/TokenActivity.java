@@ -78,7 +78,7 @@ public class TokenActivity extends Activity {
         root.addView(tip);
 
         TextView back = new TextView(this);
-        back.setText("← 返回云犀");
+        back.setText("← 返回王靖博");
         back.setTextColor(Color.parseColor("#7DD3FC"));
         back.setTextSize(13);
         back.setPadding(18, 18, 18, 6);

@@ -29,7 +29,7 @@ public class ProxyService extends Service {
         try {
             Class<?> nc = Class.forName("android.app.NotificationChannel");
             Object channel = nc.getConstructor(String.class, CharSequence.class, int.class)
-                    .newInstance(CHANNEL, "云犀网关", 2); // IMPORTANCE_LOW
+                    .newInstance(CHANNEL, "王靖博网关", 2); // IMPORTANCE_LOW
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             nm.getClass().getMethod("createNotificationChannel", nc).invoke(nm, channel);
         } catch (Exception ignored) {
@@ -68,7 +68,7 @@ public class ProxyService extends Service {
         }
         if (b == null) b = new Notification.Builder(this);
         b.setSmallIcon(android.R.drawable.stat_sys_upload_done)
-                .setContentTitle("云犀网关运行中")
+                .setContentTitle("王靖博网关运行中")
                 .setContentText("OpenAI 兼容代理已启动 · 点击管理")
                 .setContentIntent(pi)
                 .setOngoing(true)

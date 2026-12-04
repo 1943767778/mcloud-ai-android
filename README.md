@@ -1,11 +1,23 @@
-# 云犀网关（mcloud-ai-proxy Android 版）· v2.1
+# 王靖博网关（WJB AI Gateway · Android 版）· v2.7.0
 
 把 [lzp665/mcloud-ai-proxy](https://github.com/lzp665/mcloud-ai-proxy) **整个代理服务**装进 APK：**不需要 Termux、不需要 root**，点一下按钮就在手机里跑起 `server.mjs`，所有原本要在终端敲的操作都变成可视化界面。
 
 - **APK**：`dist/MCloudAI.apk`（34 MB，debug 签名，仅 arm64-v8a）
 - **内置运行时**：Node.js 26.13.1 + 全部依赖库，随 APK 一起安装
 - **内置脚本**：`server.mjs`、`app-label.mjs`、`config.example.json` 原样打包
-- **UI**：控制台 / 终端 / 配置 / 日志 / 聊天 五个页面，深色浅色双主题
+- **UI**：控制台 / 终端 / 配置 / 日志 / 用量 / 模型源 / 分区 七个页面，深色浅色双主题
+
+## v2.7.0 新增（王靖博网关）
+
+| 项目 | 说明 |
+| --- | --- |
+| **更名王靖博网关** | 应用名、界面标题、通知、仓库描述统一为「王靖博网关 / WJB AI GATEWAY」。 |
+| **移除内置聊天** | 删除内置对话界面（聊天 tab / 会话 / 消息编辑），聚焦网关本身；`server.mjs` 的 `/v1/chat/completions` API 不受影响。 |
+| **手机直连免费池** | 「模型源」页新增 Kilo / LLM7 / OVHcloud / BlockRun / OpenCode Zen / Pollinations 六个免登录免费池，均手机直连、无需电脑。 |
+| **免费池测速** | 每个免费池可一键探测延迟与可用模型数（经本地网关代理，规避跨域），按延迟着色。 |
+| **模型勾选暴露** | 模型列表支持勾选，控制哪些模型出现在 `/v1/models`，保存后重启代理生效。 |
+| **模型分区** | 新增「分区」页：把多个模型归为一组，对外暴露 `g1/auto`（自动轮换）与 `g1/模型名` 虚拟模型。 |
+| **下载完整性校验** | 发布时写入 SHA-256 与真实体积，下载后三重校验（大小 + ZIP 魔数 + SHA-256），损坏包自动删除。 |
 
 ## v2.1 新增与修复
 

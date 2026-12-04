@@ -1,19 +1,13 @@
-/* ===== 云犀网关 · 前端逻辑 v2.1 ===== */
+/* ===== 王靖博网关 · 前端逻辑 v2.1 ===== */
 (function () {
   'use strict';
   var $ = function (s) { return document.querySelector(s); };
   var $$ = function (s) { return Array.prototype.slice.call(document.querySelectorAll(s)); };
   var N = window.Native;
   var hasNative = !!(N && typeof N.request === 'function');
-  var seq = 0, pending = {}, cfg = {}, history = [], streaming = false;
+  var seq = 0, pending = {}, cfg = {};
   var logCursor = 0, refreshing = false, theme = 'dark';
-  var models = [], currentSession = null, editing = null;
-
-  var HERO = '<div class="hero" id="hero"><div class="hero-mark"><svg><use href="#i-spark"/></svg></div>'
-    + '<h1>你好，我是云犀</h1><p>网关就在本机运行<br>数据不经过第三方</p><div class="suggestions">'
-    + '<button class="suggest" data-q="用通俗的话解释一下什么是 OpenAI 兼容接口">解释 OpenAI 兼容接口</button>'
-    + '<button class="suggest" data-q="帮我写一段 Python 读取本地文件的代码">写一段 Python 代码</button>'
-    + '</div></div>';
+  var models = [];
 
   /* ---------- 原生回调 ---------- */
   window.__native = function (id, raw) {
@@ -64,33 +58,6 @@
     }); });
   }
 
-  function streamChat(payload, onToken) {
-    if (hasNative) {
-      return new Promise(function (resolve, reject) {
-        var id = 'c' + (++seq);
-        pending[id] = function (r) {
-          if (r.type === 'data') onToken(r.data);
-          else if (r.type === 'done' || r.type === 'cancelled') { delete pending[id]; resolve(); }
-          else if (r.type === 'error') { delete pending[id]; reject(new Error(r.message)); }
-        };
-        N.chat(payload, id);
-      });
-    }
-    return fetch('http://127.0.0.1:8787/v1/chat/completions', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: payload
-    }).then(function (r) {
-      var reader = r.body.getReader(), dec = new TextDecoder(), buf = '';
-      function pump() { return reader.read().then(function (res) {
-        if (res.done) return;
-        buf += dec.decode(res.value, { stream: true });
-        var parts = buf.split('\n'); buf = parts.pop();
-        parts.forEach(function (l) { if (l.indexOf('data:') === 0) onToken(l.slice(5).trim()); });
-        return pump();
-      }); }
-      return pump();
-    });
-  }
-
   /* ---------- 工具 ---------- */
   function toast(msg, kind) {
     var el = $('#toast'); el.textContent = msg;
@@ -107,37 +74,11 @@
     $$('.tab').forEach(function (t) { t.classList.toggle('is-active', t.dataset.page === name); });
     if (name === 'source') renderSources();
     if (name === 'usage') loadUsage();
+    if (name === 'group') renderGroups();
   }
   $$('.tab').forEach(function (t) { t.addEventListener('click', function () { showPage(t.dataset.page); }); });
   $$('[data-goto]').forEach(function (b) { b.addEventListener('click', function () { showPage(b.dataset.goto); }); });
   function openSheet(id, on) { $(id).classList.toggle('open', on !== false); }
-
-  function md(src) {
-    if (!src) return '';
-    var blocks = [];
-    var s = String(src).replace(/```([\w-]*)\n?([\s\S]*?)```/g, function (m, l, c) {
-      blocks.push('<pre><code>' + esc(c.replace(/\n$/, '')) + '</code></pre>');
-      return '\u0000B' + (blocks.length - 1) + '\u0000';
-    });
-    s = esc(s)
-      .replace(/`([^`\n]+)`/g, '<code>$1</code>')
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/(^|\s)\*([^*\n]+)\*/g, '$1<em>$2</em>')
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank">$1</a>')
-      .replace(/^###\s+(.+)$/gm, '<h3>$1</h3>').replace(/^##\s+(.+)$/gm, '<h2>$1</h2>').replace(/^#\s+(.+)$/gm, '<h1>$1</h1>');
-    s = s.replace(/(?:^|\n)((?:>\s?[^\n]+\n?)+)/g, function (m, b) {
-      return '\n<blockquote>' + b.trim().split('\n').map(function (l) { return l.replace(/^>\s?/, ''); }).join('<br>') + '</blockquote>';
-    });
-    s = s.replace(/(?:^|\n)((?:[-*]\s+[^\n]+\n?)+)/g, function (m, l) {
-      return '\n<ul>' + l.trim().split('\n').map(function (x) { return '<li>' + x.replace(/^[-*]\s+/, '') + '</li>'; }).join('') + '</ul>';
-    });
-    s = s.split(/\n{2,}/).map(function (p) {
-      p = p.trim(); if (!p) return '';
-      if (/^<(h[1-3]|ul|pre|blockquote)/.test(p)) return p;
-      return '<p>' + p.replace(/\n/g, '<br>') + '</p>';
-    }).join('');
-    return s.replace(/\u0000B(\d+)\u0000/g, function (m, i) { return blocks[+i]; });
-  }
 
   /* ---------- 状态与日志 ---------- */
   function runtimeStatus() {
@@ -151,7 +92,6 @@
     $('#heroAddr').textContent = addr;
     $('#statPort').textContent = st.port || '—';
     $('#statModel').textContent = st.model || '默认';
-    if (!models.length) $('#chatModel').textContent = prettyModel(st.model) || '默认模型';
     $('#statToken').textContent = st.configured ? (st.userIdConfigured ? '已配置' : '缺 userId') : '未配置';
     $('#statToken').className = st.configured && st.userIdConfigured ? 'ok' : 'bad';
     $('#statLogs').textContent = st.logCount || 0;
@@ -285,7 +225,7 @@
     cfg.upstreamKey = $('#cfgUpstreamKey').value.trim();
     cfg.upstreamModel = $('#cfgUpstreamModel').value.trim();
     cfg.theme = theme;
-    if (hasNative && N.saveConfig(JSON.stringify(cfg))) { toast('配置已保存，代理已重启', 'ok'); $('#chatModel').textContent = prettyModel(cfg.model); }
+    if (hasNative && N.saveConfig(JSON.stringify(cfg))) { toast('配置已保存，代理已重启', 'ok'); }
     else toast('保存失败');
     $('#rawCfg').value = JSON.stringify(cfg, null, 2);
     refreshStatus();
@@ -545,12 +485,12 @@
     renderModels();
     loadModels(false);
   }
-  $('#modelBtn').addEventListener('click', showModelSheet);
   $('#reloadModels').addEventListener('click', function () { loadModels(true); });
   $$('[data-close]').forEach(function (b) {
     b.addEventListener('click', function () {
-      var m = { session: '#sessionDrawer', model: '#modelSheet', edit: '#editSheet', token: '#tokenSheet', update: '#updateSheet' };
-      openSheet(m[b.dataset.close] || '#editSheet', false);
+      var m = { model: '#modelSheet', token: '#tokenSheet', update: '#updateSheet' };
+      var target = m[b.dataset.close];
+      if (target) openSheet(target, false);
     });
   });
   function loadModels(force) {
@@ -578,17 +518,38 @@
     });
     N.fetchModelsDirect(id);
   }
+  function modelPicked(id) {
+    var v = cfg.visibleModels;
+    if (!Array.isArray(v) || !v.length) return true; // 空=默认全选
+    return v.indexOf(id) >= 0;
+  }
   function renderModels() {
     var list = $('#modelList');
     if (!models.length) { list.innerHTML = '<div class="loading">暂无模型</div>'; return; }
     var cur = cfg.model || '';
     list.innerHTML = models.map(function (m, i) {
       var active = m.id === cur;
+      var picked = modelPicked(m.id);
       var badge = m.isDefault ? '<span class="mi-badge">默认</span>' : (m.paid || !m.available ? '<span class="mi-badge paid">需开通</span>' : '');
       return '<div class="model-item' + (active ? ' active' : '') + (m.available === false ? ' disabled' : '') + '" data-i="' + i + '">'
+        + '<label class="mi-check" title="暴露给 /v1/models"><input type="checkbox" data-pick="' + i + '"' + (picked ? ' checked' : '') + '></label>'
         + '<div class="mi-main"><span class="mi-name">' + esc(m.name || prettyModel(m.id)) + '</span><span class="mi-id">' + esc(m.id) + '</span></div>'
         + badge + '</div>';
     }).join('');
+    $$('#modelList .mi-check input').forEach(function (cb) {
+      cb.addEventListener('click', function (e) { e.stopPropagation(); });
+      cb.addEventListener('change', function () {
+        var m = models[+cb.dataset.pick];
+        if (!m || !m.id) return;
+        if (!Array.isArray(cfg.visibleModels) || !cfg.visibleModels.length) {
+          cfg.visibleModels = models.map(function (x) { return x.id; }); // 首次操作：固化当前全选
+        }
+        var idx = cfg.visibleModels.indexOf(m.id);
+        if (cb.checked && idx < 0) cfg.visibleModels.push(m.id);
+        else if (!cb.checked && idx >= 0) cfg.visibleModels.splice(idx, 1);
+        markPickDirty(true);
+      });
+    });
     $$('#modelList .model-item').forEach(function (el) {
       el.addEventListener('click', function () {
         var m = models[+el.dataset.i];
@@ -598,10 +559,30 @@
       });
     });
   }
+  function markPickDirty(on) {
+    var b = $('#pickSave'); if (b) { b.classList.toggle('dirty', !!on); b.textContent = on ? '保存勾选 ●' : '保存勾选'; }
+  }
+  function savePickedModels() {
+    if (!Array.isArray(cfg.visibleModels)) cfg.visibleModels = models.map(function (x) { return x.id; });
+    if (hasNative) {
+      N.saveConfig(JSON.stringify(cfg));
+      try { N.restartProxy(); } catch (e) {}
+      toast('已保存勾选，代理重启中', 'ok');
+      setTimeout(refreshStatus, 1200);
+    } else toast('已保存勾选（预览模式）', 'ok');
+    markPickDirty(false);
+  }
+  $('#pickAll').addEventListener('click', function () {
+    cfg.visibleModels = models.map(function (x) { return x.id; });
+    renderModels(); markPickDirty(true);
+  });
+  $('#pickNone').addEventListener('click', function () {
+    cfg.visibleModels = []; renderModels(); markPickDirty(true);
+  });
+  $('#pickSave').addEventListener('click', savePickedModels);
   function switchModel(id, name) {
     cfg.model = id;
-    $('#cfgModel').value = id;
-    $('#chatModel').textContent = name || prettyModel(id);
+    var cfgModelEl = $('#cfgModel'); if (cfgModelEl) cfgModelEl.value = id;
     if (hasNative) {
       N.saveConfig(JSON.stringify(cfg));
       toast('已切换默认模型：' + (name || prettyModel(id)), 'ok');
@@ -610,213 +591,6 @@
     openSheet('#modelSheet', false);
     refreshStatus();
   }
-
-  /* ---------- 会话 ---------- */
-  function sess(action, payload) {
-    if (!hasNative) return null;
-    try { return JSON.parse(N.sessions(action, payload || '{}')); } catch (e) { return null; }
-  }
-  function openSessionDrawer() {
-    openSheet('#sessionDrawer', true);
-    renderSessions();
-  }
-  $('#sessionBtn').addEventListener('click', openSessionDrawer);
-  $('#drawerNew').addEventListener('click', function () { newChat(); openSheet('#sessionDrawer', false); });
-  function renderSessions() {
-    var d = sess('list'); var box = $('#sessionList');
-    if (!d || !d.sessions || !d.sessions.length) { box.innerHTML = '<div class="empty-hint">还没有对话，点上方新建</div>'; return; }
-    box.innerHTML = d.sessions.map(function (s) {
-      var active = s.id === d.currentId;
-      var t = new Date(s.updatedAt || Date.now());
-      var meta = s.count + ' 条消息 · ' + (t.getMonth()+1) + '/' + t.getDate() + ' ' + String(t.getHours()).padStart(2,'0') + ':' + String(t.getMinutes()).padStart(2,'0');
-      return '<div class="session-item' + (active ? ' active' : '') + '" data-id="' + esc(s.id) + '">'
-        + '<div class="si-main"><span class="si-title">' + esc(s.title) + '</span><span class="si-meta">' + meta + '</span></div>'
-        + '<button class="si-edit" type="button" title="重命名"><svg><use href="#i-edit"/></svg></button>'
-        + '<button class="si-del" type="button" title="删除"><svg><use href="#i-trash"/></svg></button></div>';
-    }).join('');
-    $$('#sessionList .session-item .si-main').forEach(function (el) {
-      el.addEventListener('click', function () { loadSession(el.parentNode.dataset.id); openSheet('#sessionDrawer', false); });
-    });
-    $$('#sessionList .si-del').forEach(function (el) {
-      el.addEventListener('click', function () {
-        var id = el.parentNode.dataset.id;
-        sess('delete', JSON.stringify({ id: id }));
-        if (currentSession && currentSession.id === id) newChat();
-        renderSessions(); toast('对话已删除', 'ok');
-      });
-    });
-    $$('#sessionList .si-edit').forEach(function (el) {
-      el.addEventListener('click', function () {
-        var item = el.parentNode; var id = item.dataset.id;
-        var old = item.querySelector('.si-title').textContent;
-        var title = window.prompt('重命名对话', old);
-        if (title && title.trim()) { sess('rename', JSON.stringify({ id: id, title: title.trim() })); renderSessions(); }
-      });
-    });
-  }
-  function loadSession(id) {
-    var s = sess('open', JSON.stringify({ id: id }));
-    if (!s || !s.id) { toast('对话不存在', 'bad'); return; }
-    currentSession = s;
-    history = Array.isArray(s.messages) ? s.messages.slice() : [];
-    renderHistory();
-    toast('已载入：' + (s.title || '对话'), 'ok');
-  }
-  function newChat() {
-    if (streaming && hasNative) N.cancel();
-    currentSession = hasNative ? sess('new') : { id: 'preview', title: '新对话', messages: [] };
-    history = [];
-    $('#messages').innerHTML = HERO;
-    bindSuggest();
-    toast('已开启新对话', 'ok');
-  }
-  $('#newChatBtn').addEventListener('click', newChat);
-  function persistSession() {
-    if (!currentSession || !hasNative) return;
-    currentSession.messages = history.slice();
-    currentSession.updatedAt = Date.now();
-    if (history.length && currentSession.title === '新对话') {
-      currentSession.title = history[0].content.slice(0, 18) || '新对话';
-    }
-    sess('save', JSON.stringify(currentSession));
-  }
-
-  /* ---------- 消息渲染 ---------- */
-  function bindSuggest() {
-    $$('.suggest').forEach(function (b) { b.addEventListener('click', function () { send(b.dataset.q); }); });
-  }
-  function addMsg(role, text, index) {
-    var w = document.createElement('div'); w.className = 'msg ' + role;
-    w.dataset.index = (index == null ? history.length - 1 : index);
-    w.innerHTML = '<div class="avatar">' + (role === 'user' ? '我' : '犀') + '</div><div class="bubble"><div class="md">' + md(text) + '</div></div>';
-    var a = document.createElement('div'); a.className = 'msg-actions';
-    a.innerHTML = '<button type="button" data-op="copy"><svg><use href="#i-copy"/></svg>复制</button>'
-      + '<button type="button" data-op="edit"><svg><use href="#i-edit"/></svg>编辑</button>'
-      + '<button type="button" data-op="del" class="danger"><svg><use href="#i-trash"/></svg>删除</button>';
-    $$('button', a).forEach(function (btn) {
-      btn.addEventListener('click', function () { msgAction(btn.dataset.op, w); });
-    });
-    w.querySelector('.bubble').appendChild(a);
-    $('#messages').appendChild(w); if ($('#hero')) $('#hero').remove();
-    $('#messages').scrollTop = $('#messages').scrollHeight;
-    return w;
-  }
-  function renderHistory() {
-    $('#messages').innerHTML = '';
-    if (!history.length) { $('#messages').innerHTML = HERO; bindSuggest(); return; }
-    history.forEach(function (m, i) { addMsg(m.role, m.content, i); });
-    $('#messages').scrollTop = $('#messages').scrollHeight;
-  }
-  function reindexMessages() {
-    $$('#messages .msg').forEach(function (el, i) { el.dataset.index = i; });
-  }
-  function msgAction(op, node) {
-    if (streaming) { toast('请等回复完成后再操作'); return; }
-    var i = +node.dataset.index;
-    var m = history[i]; if (!m) return;
-    if (op === 'copy') {
-      var t = node.querySelector('.md').innerText;
-      if (hasNative) N.copy(t); else if (navigator.clipboard) navigator.clipboard.writeText(t);
-      toast('已复制', 'ok');
-    } else if (op === 'del') {
-      history.splice(i, 1);
-      node.remove(); reindexMessages(); persistSession();
-      if (!history.length) { $('#messages').innerHTML = HERO; bindSuggest(); }
-      toast('消息已删除', 'ok');
-    } else if (op === 'edit') {
-      editing = { index: i, text: m.content, role: m.role };
-      $('#editText').value = m.content;
-      $('#editResend').style.display = m.role === 'user' ? '' : 'none';
-      openSheet('#editSheet', true);
-    }
-  }
-  $('#editSave').addEventListener('click', function () {
-    if (!editing) return;
-    var text = $('#editText').value.trim();
-    if (!text) { toast('内容不能为空', 'bad'); return; }
-    history[editing.index].content = text;
-    persistSession();
-    renderHistory();
-    openSheet('#editSheet', false); editing = null;
-    toast('已保存', 'ok');
-  });
-  $('#editResend').addEventListener('click', function () {
-    if (!editing) return;
-    var text = $('#editText').value.trim();
-    if (!text) { toast('内容不能为空', 'bad'); return; }
-    var i = editing.index;
-    history = history.slice(0, i);           // 舍弃该消息及之后的全部消息
-    openSheet('#editSheet', false); editing = null;
-    send(text);                               // 用新内容重新提问
-    toast('正在用新内容重新发送…', 'ok');
-  });
-
-  function upd(node, content, reasoning, active) {
-    var h = '';
-    if (reasoning) h += '<details class="thinking" open><summary>思考过程</summary><div class="think-body">' + esc(reasoning) + '</div></details>';
-    h += md(content) + (active ? '<span class="caret"></span>' : '');
-    node.querySelector('.md').innerHTML = h;
-    $('#messages').scrollTop = $('#messages').scrollHeight;
-  }
-  function chunk(raw) {
-    var j; try { j = JSON.parse(raw); } catch (e) { return null; }
-    var c = j.choices && j.choices[0]; if (!c) return null;
-    var d = c.delta || c.message || {};
-    return { content: typeof d.content === 'string' ? d.content : '', reasoning: typeof d.reasoning_content === 'string' ? d.reasoning_content : '' };
-  }
-  var finishRef = null; // 当前流的收尾闭包，供「停止」按钮立即调用
-  function send(text) {
-    text = (text || $('#input').value).trim(); if (!text || streaming) return;
-    history.push({ role: 'user', content: text }); addMsg('user', text);
-    $('#input').value = '';
-    var node = addMsg('assistant', '');
-    var typing = document.createElement('div'); typing.className = 'typing';
-    typing.innerHTML = '<i></i><i></i><i></i>';
-    node.querySelector('.bubble').insertBefore(typing, node.querySelector('.md'));
-    streaming = true;
-    $('#sendBtn').classList.add('stop');
-    $('#sendBtn').innerHTML = '<svg><use href="#i-stop"/></svg>';
-    var content = '', reasoning = '', usage = null, settled = false;
-    function resetBtn() { streaming = false; finishRef = null; $('#sendBtn').className = 'send-btn'; resetSendBtnIcon(); }
-    function finish(cancelled) {
-      if (settled) return; settled = true;
-      if (typing.parentNode) typing.parentNode.removeChild(typing);
-      upd(node, content || (cancelled ? '（已停止）' : '（无内容）'), reasoning, false);
-      if (content) history.push({ role: 'assistant', content: content });
-      else if (history.length && history[history.length - 1].role === 'user') history.pop();
-      resetBtn();
-      if (cancelled) toast('已停止生成', 'ok');
-      if (usage && hasNative) N.recordUsage(usage.prompt_tokens || 0, usage.completion_tokens || 0, cfg.model || '');
-      persistSession();
-    }
-    finishRef = function () { finish(true); };
-    var payload = JSON.stringify({ model: cfg.model || undefined, messages: history.slice(), stream: true, reasoning_effort: 'medium' });
-    streamChat(payload, function (raw) {
-      if (settled) return; // 已停止：忽略关闭流后残留的 data 帧
-      if (typing.parentNode) typing.parentNode.removeChild(typing);
-      var u = chunkUsage(raw); if (u) { usage = u; return; }
-      var c = chunk(raw); if (!c) return;
-      content += c.content; reasoning += c.reasoning; upd(node, content, reasoning, true);
-    }).then(function () { finish(false); }).catch(function (e) {
-      if (settled) return; settled = true;
-      if (typing.parentNode) typing.parentNode.removeChild(typing);
-      upd(node, content || ('⚠ ' + e.message), reasoning, false);
-      node.querySelector('.bubble').classList.add('error-card');
-      if (history.length && history[history.length - 1].role === 'user') history.pop();
-      resetBtn(); toast(e.message, 'bad'); persistSession();
-    });
-  }
-  function resetSendBtnIcon() { $('#sendBtn').innerHTML = '<svg><use href="#i-send"/></svg>'; }
-  function chunkUsage(raw) {
-    var j; try { j = JSON.parse(raw); } catch (e) { return null; }
-    var u = j.usage; if (!u || !u.total_tokens) return null;
-    return u;
-  }
-  $('#sendBtn').addEventListener('click', function () {
-    if (streaming) { if (finishRef) finishRef(); if (hasNative) N.cancel(); }
-    else send();
-  });
-  $('#input').addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
 
   /* ---------- 用量与检测 ---------- */
   function fmtTok(n) { n = n || 0; return n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n); }
@@ -934,6 +708,46 @@
   });
 
   /* ---------- 模型源向导 ---------- */
+  // 手机直连免费池：纯云端 OpenAI 兼容接口，App 手机直连，无需电脑/登录/Key。
+  // probe 为 /models 探针地址（经本地网关代理探测延迟与可用性，规避 WebView 跨域）。
+  var DIRECT_SOURCES = [
+    { name: 'Kilo 免费池', badge: '免登录 · 自动路由', badgeKey: false,
+      desc: 'Kilo Code 公共免费池，OpenRouter 兼容，无需 Key。kilo-auto/free 自动挑可用免费模型；也可指定 baidu/ernie-5.5-flash-preview:free 等。偶发 429 稍后重试即可。',
+      meta: 'base: https://api.kilo.ai/api/openrouter/ · 模型: kilo-auto/free',
+      cmd: 'https://api.kilo.ai/api/openrouter/',
+      probe: 'https://api.kilo.ai/api/openrouter/models',
+      apply: { base: 'https://api.kilo.ai/api/openrouter/', key: '', model: 'kilo-auto/free' } },
+    { name: 'LLM7', badge: '免登录 · 每日约60次', badgeKey: false,
+      desc: 'llm7.io 匿名公共接口，无需 Key，免费模型多（实测 92 个）。model 填 default 即自动路由。适合轻量日常调用。',
+      meta: 'base: https://api.llm7.io/v1 · 模型: default',
+      cmd: 'https://api.llm7.io/v1',
+      probe: 'https://api.llm7.io/v1/models',
+      apply: { base: 'https://api.llm7.io/v1', key: '', model: 'default' } },
+    { name: 'OVHcloud AI', badge: '免登录 · 公共端点', badgeKey: false,
+      desc: 'OVHcloud 公共 AI Endpoints，无需 Key，含 gpt-oss / Llama / Qwen 等（实测 33 个）。无 SLA，高峰可能限流。',
+      meta: 'base: https://oai.endpoints.kepler.ai.cloud.ovh.net/v1 · 模型: gpt-oss-120b',
+      cmd: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1',
+      probe: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/models',
+      apply: { base: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1', key: '', model: 'gpt-oss-120b' } },
+    { name: 'BlockRun', badge: '免登录 · NVIDIA 池', badgeKey: false,
+      desc: 'NVIDIA 托管的 billing=free 公共模型池，无需 Key，Nemotron / Cohere 等（实测 126 个）。',
+      meta: 'base: https://blockrun.ai/api/v1 · 模型: nvidia/nemotron-3.5-lightning',
+      cmd: 'https://blockrun.ai/api/v1',
+      probe: 'https://blockrun.ai/api/v1/models',
+      apply: { base: 'https://blockrun.ai/api/v1', key: '', model: 'nvidia/nemotron-3.5-lightning' } },
+    { name: 'OpenCode Zen', badge: '免登录 · 匿名额度', badgeKey: false,
+      desc: 'OpenCode Zen 免费模型（实测 108 个），无需 Key。注：部分地区不可用，若探测失败请换其它池。',
+      meta: 'base: https://opencode.ai/zen/v1 · 模型: beam-free',
+      cmd: 'https://opencode.ai/zen/v1',
+      probe: 'https://opencode.ai/zen/v1/models',
+      apply: { base: 'https://opencode.ai/zen/v1', key: '', model: 'beam-free' } },
+    { name: 'Pollinations', badge: '免登录 · 极简', badgeKey: false,
+      desc: 'Pollinations 匿名 OpenAI 兼容通道，无需 Key。模型少但稳定，适合兜底。',
+      meta: 'base: https://text.pollinations.ai/openai · 模型: openai',
+      cmd: 'https://text.pollinations.ai/openai',
+      probe: 'https://text.pollinations.ai/openai/models',
+      apply: { base: 'https://text.pollinations.ai/openai', key: '', model: 'openai' } }
+  ];
   var PROXY_SOURCES = [
     { name: 'ZeroToken', badge: '无需 Key', badgeKey: false, desc: '浏览器自动化复用网页额度，13 家平台：Claude / ChatGPT / DeepSeek / Gemini / Kimi / 豆包 / GLM 等。手机号登录对应网页即可。', meta: 'MIT · Node ≥22 + Chrome · 监听 18789', cmd: 'npm i -g zerotoken && zerotoken login kimi-web' },
     { name: 'OpenClaw Zero-Token', badge: '无需 Key', badgeKey: false, desc: 'Playwright 抓网页 Cookie，12 家平台统一 OpenAI 网关。支持 AskOnce 多模型对比。', meta: 'MIT · Node ≥22 + pnpm + Chrome', cmd: 'git clone https://github.com/linuxhsj/openclaw-zero-token.git' },
@@ -946,24 +760,67 @@
     { name: 'Cerebras', badge: '免费 Key', badgeKey: true, desc: '超高速 Llama / Qwen，免费层可用。', meta: 'base_url: https://api.cerebras.ai/v1', cmd: 'https://cloud.cerebras.ai' },
     { name: 'FreeLLMAPI', badge: '聚合免费', badgeKey: true, desc: '把 14+ 家免费额度聚合到一个 /v1，密钥 AES-256-GCM 加密存本地。需各家免费 Key。', meta: 'MIT · Node/Docker · 监听 3001', cmd: 'docker run -d -p 3001:3001 freellmapi' }
   ];
+  function srcCard(x, idx, probe) {
+    var apply = x.apply;
+    var speedBtn = probe
+      ? '<button class="src-cmd src-speed" type="button" data-speed="' + esc(probe) + '">测速</button>'
+      : '';
+    var speedStatus = probe ? '<div class="src-probe" id="probe-' + idx + '"></div>' : '';
+    return '<div class="src-card"><div class="src-card-head"><strong>' + esc(x.name) + '</strong><span class="src-badge' + (x.badgeKey ? ' key' : '') + '">' + esc(x.badge) + '</span></div>'
+      + '<p class="src-desc">' + esc(x.desc) + '</p><div class="src-meta">' + esc(x.meta) + '</div>'
+      + speedStatus
+      + '<div class="src-cmds"><button class="src-cmd" type="button" data-copy="' + esc(x.cmd) + '">' + esc(x.cmd) + '</button>'
+      + speedBtn
+      + (apply
+          ? '<button class="src-cmd src-go" type="button" data-apply="' + idx + '">一键配置 →</button>'
+          : '<button class="src-cmd src-go" type="button" data-goto="1">去配置 →</button>')
+      + '</div></div>';
+  }
   function renderSources() {
+    var d0 = $('#directSourceList');
+    if (d0) d0.innerHTML = DIRECT_SOURCES.map(function (x, i) { return srcCard(x, i, x.probe); }).join('');
     var box = $('#proxySourceList');
-    if (box) box.innerHTML = PROXY_SOURCES.map(function (x) {
-      return '<div class="src-card"><div class="src-card-head"><strong>' + esc(x.name) + '</strong><span class="src-badge' + (x.badgeKey ? ' key' : '') + '">' + esc(x.badge) + '</span></div>'
-        + '<p class="src-desc">' + esc(x.desc) + '</p><div class="src-meta">' + esc(x.meta) + '</div>'
-        + '<div class="src-cmds"><button class="src-cmd" type="button" data-copy="' + esc(x.cmd) + '">' + esc(x.cmd) + '</button>'
-        + '<button class="src-cmd src-go" type="button" data-goto="1">去配置 →</button></div></div>';
-    }).join('');
+    if (box) box.innerHTML = PROXY_SOURCES.map(function (x, i) { return srcCard(x, 'p' + i); }).join('');
     var box2 = $('#officialSourceList');
-    if (box2) box2.innerHTML = OFFICIAL_SOURCES.map(function (x) {
-      return '<div class="src-card"><div class="src-card-head"><strong>' + esc(x.name) + '</strong><span class="src-badge' + (x.badgeKey ? ' key' : '') + '">' + esc(x.badge) + '</span></div>'
-        + '<p class="src-desc">' + esc(x.desc) + '</p><div class="src-meta">' + esc(x.meta) + '</div>'
-        + '<div class="src-cmds"><button class="src-cmd" type="button" data-copy="' + esc(x.cmd) + '">' + esc(x.cmd) + '</button>'
-        + '<button class="src-cmd src-go" type="button" data-goto="1">去配置 →</button></div></div>';
-    }).join('');
+    if (box2) box2.innerHTML = OFFICIAL_SOURCES.map(function (x, i) { return srcCard(x, 'o' + i); }).join('');
+    var applyMap = {};
+    DIRECT_SOURCES.forEach(function (x, i) { applyMap[i] = x.apply; });
     $$('#page-source .src-cmd').forEach(function (b) {
       b.addEventListener('click', function () {
-        if (b.dataset.goto) {
+        if (b.dataset.speed) {
+          var url = b.dataset.speed;
+          var statusEl = b.parentNode.parentNode.querySelector('.src-probe');
+          b.textContent = '测速中…'; b.disabled = true;
+          if (statusEl) statusEl.innerHTML = '<span class="probe-wait">正在探测延迟…</span>';
+          api('GET', '/api/probe?url=' + encodeURIComponent(url), '').then(function (r) {
+            var d = r.data || {};
+            b.textContent = '重新测速'; b.disabled = false;
+            if (!statusEl) return;
+            if (d.ok) {
+              var ms = d.latencyMs;
+              var cls = ms < 1500 ? 'probe-good' : (ms < 4000 ? 'probe-mid' : 'probe-bad');
+              statusEl.innerHTML = '<span class="' + cls + '">● ' + ms + 'ms · ' + (d.count || 0) + ' 个模型</span>'
+                + (d.sample && d.sample.length ? '<div class="probe-sample">' + esc(d.sample.join(' · ')) + '</div>' : '');
+            } else {
+              statusEl.innerHTML = '<span class="probe-bad">✗ ' + esc(d.error || ('HTTP ' + d.status)) + '</span>';
+            }
+          }).catch(function (e) {
+            b.textContent = '重新测速'; b.disabled = false;
+            if (statusEl) statusEl.innerHTML = '<span class="probe-bad">✗ 探测失败：' + esc(e.message) + '</span>';
+          });
+        } else if (b.dataset.apply !== undefined) {
+          var a = applyMap[b.dataset.apply];
+          if (!a) return;
+          chosenChannel = 'custom';
+          cfg.channel = 'custom';
+          if (a.base) cfg.upstreamBase = a.base;
+          if (a.key !== undefined) cfg.upstreamKey = a.key;
+          if (a.model) cfg.upstreamModel = a.model;
+          if (hasNative) N.saveConfig(JSON.stringify(cfg));
+          showPage('config');
+          loadConfig();
+          toast('已填入 ' + (a.base || '上游') + '，可点「测试」验证', 'ok');
+        } else if (b.dataset.goto) {
           chosenChannel = 'custom';
           cfg.channel = 'custom';
           if (hasNative) N.saveConfig(JSON.stringify(cfg));
@@ -972,7 +829,7 @@
           toast('已切到自定义上游，请填地址', 'ok');
         } else if (b.dataset.copy) {
           copyText(b.dataset.copy);
-          toast('已复制命令', 'ok');
+          toast('已复制', 'ok');
         }
       });
     });
@@ -982,10 +839,91 @@
     else { var ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) {} document.body.removeChild(ta); }
   }
 
+  /* ---------- 模型分区 ---------- */
+  function grpSave() {
+    if (!Array.isArray(cfg.groups)) cfg.groups = [];
+    if (hasNative) {
+      N.saveConfig(JSON.stringify(cfg));
+      try { N.restartProxy(); } catch (e) {}
+      toast('分区已保存，代理重启中', 'ok');
+      setTimeout(refreshStatus, 1200);
+    } else toast('分区已保存（预览模式）', 'ok');
+  }
+  function renderGroups() {
+    var box = $('#groupList'); if (!box) return;
+    var groups = Array.isArray(cfg.groups) ? cfg.groups : [];
+    var enabled = groups.filter(function (g) { return g.enabled !== false; }).length;
+    if ($('#grpInfo')) $('#grpInfo').innerHTML = '已启用 <b>' + enabled + '</b> / ' + groups.length;
+    if (!groups.length) {
+      box.innerHTML = '<div class="empty-hint">还没有分区，点右上角「新建分区」。<br>分区把多个模型归为一组，对外暴露 g1/auto 虚拟模型。</div>';
+      return;
+    }
+    box.innerHTML = groups.map(function (g, gi) {
+      var ms = Array.isArray(g.models) ? g.models : [];
+      var mHtml = ms.map(function (m, mi) {
+        return '<div class="grp-model">'
+          + '<input type="checkbox" data-g="' + gi + '" data-m="' + mi + '"' + (m.enabled !== false ? ' checked' : '') + ' title="参与轮换">'
+          + '<span class="gm-id">' + esc(m.id) + '</span>'
+          + '<input class="gm-alias" type="text" data-g="' + gi + '" data-m="' + mi + '" value="' + esc(m.alias || '') + '" placeholder="别名(可选)">'
+          + '<button class="gm-del" type="button" data-g="' + gi + '" data-m="' + mi + '">✕</button></div>';
+      }).join('');
+      return '<div class="grp-card">'
+        + '<div class="grp-card-head">'
+          + '<label class="grp-toggle"><input type="checkbox" data-genable="' + gi + '"' + (g.enabled !== false ? ' checked' : '') + '> 启用</label>'
+          + '<input class="grp-name" type="text" data-gname="' + gi + '" value="' + esc(g.name || '') + '" placeholder="分区名称">'
+          + '<input class="grp-short" type="text" data-gshort="' + gi + '" value="' + esc(g.short || '') + '" placeholder="短名g1">'
+          + '<button class="grp-del" type="button" data-gdel="' + gi + '">删除</button>'
+        + '</div>'
+        + '<div class="grp-models">' + (mHtml || '<div class="empty-hint">组内暂无模型</div>') + '</div>'
+        + '<div class="grp-add-row"><input class="grp-newmodel" type="text" data-gnew="' + gi + '" placeholder="模型 id，如 baidu/ernie-5.5-flash-preview:free">'
+          + '<button class="mini-btn" type="button" data-gadd="' + gi + '">+ 加模型</button></div>'
+        + '</div>';
+    }).join('');
+    // 事件绑定
+    $$('#groupList [data-genable]').forEach(function (el) {
+      el.addEventListener('change', function () { groups[+el.dataset.genable].enabled = el.checked; grpSave(); renderGroups(); });
+    });
+    $$('#groupList [data-gname]').forEach(function (el) {
+      el.addEventListener('change', function () { groups[+el.dataset.gname].name = el.value.trim(); grpSave(); });
+    });
+    $$('#groupList [data-gshort]').forEach(function (el) {
+      el.addEventListener('change', function () { groups[+el.dataset.gshort].short = el.value.trim().replace(/[^a-zA-Z0-9_-]/g, ''); grpSave(); renderGroups(); });
+    });
+    $$('#groupList [data-gdel]').forEach(function (el) {
+      el.addEventListener('click', function () { groups.splice(+el.dataset.gdel, 1); grpSave(); renderGroups(); });
+    });
+    $$('#groupList [data-gadd]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        var gi = +el.dataset.gadd;
+        var inp = $('#groupList [data-gnew="' + gi + '"]');
+        var id = inp && inp.value.trim(); if (!id) { toast('请填模型 id', 'bad'); return; }
+        if (!Array.isArray(groups[gi].models)) groups[gi].models = [];
+        groups[gi].models.push({ id: id, enabled: true, alias: '' });
+        grpSave(); renderGroups();
+      });
+    });
+    $$('#groupList [data-m]').forEach(function (el) {
+      el.addEventListener('change', function () {
+        var g = +el.dataset.g, m = +el.dataset.m;
+        if (el.classList.contains('gm-alias')) groups[g].models[m].alias = el.value.trim();
+        else groups[g].models[m].enabled = el.checked;
+        grpSave();
+      });
+    });
+    $$('#groupList .gm-del').forEach(function (el) {
+      el.addEventListener('click', function () { groups[+el.dataset.g].models.splice(+el.dataset.m, 1); grpSave(); renderGroups(); });
+    });
+  }
+  $('#grpCreate').addEventListener('click', function () {
+    if (!Array.isArray(cfg.groups)) cfg.groups = [];
+    var n = cfg.groups.length + 1;
+    cfg.groups.push({ name: '分区 ' + n, short: 'g' + n, enabled: true, models: [] });
+    grpSave(); renderGroups();
+  });
+
   /* ---------- 启动 ---------- */
   loadConfig();
   refreshStatus();
-  bindSuggest();
   // 版本号从安装包读取，动态显示（不再固定写死）
   if (hasNative && typeof N.getVersion === 'function') {
     var appVer = N.getVersion();
@@ -994,9 +932,4 @@
   }
   // 进入软件自动检查更新（静默，不写日志，仅发现新版本时轻提示）
   setTimeout(function () { if (hasNative) autoCheckUpdate(); }, 800);
-  // 恢复上次会话
-  if (hasNative) {
-    var d = sess('list');
-    if (d && d.currentId) loadSession(d.currentId);
-  }
 })();
