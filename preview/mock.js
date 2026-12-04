@@ -107,6 +107,7 @@
     nodeVersion: function () { return 'v26.13.1'; },
     copy: function (t) { if (navigator.clipboard) navigator.clipboard.writeText(t); },
     cancel: function () {},
+    testModel: function (id) { setTimeout(function () { cb(id, { ok: true, latencyMs: 320, reply: '我是混元，一个由腾讯开发的AI助手。' }); }, 300); },
     cleanupApks: function () { return JSON.stringify({ ok: true, deleted: 0 }); },
     packageInfo: function () { return JSON.stringify({ exists: false, pkgCode: 0, curCode: 6, obsolete: false }); },
     request: function (method, path, body, id) {

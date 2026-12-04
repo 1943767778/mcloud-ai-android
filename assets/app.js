@@ -105,6 +105,7 @@
   function showPage(name) {
     $$('.page').forEach(function (p) { p.classList.toggle('is-active', p.id === 'page-' + name); });
     $$('.tab').forEach(function (t) { t.classList.toggle('is-active', t.dataset.page === name); });
+    if (name === 'source') renderSources();
     if (name === 'usage') loadUsage();
   }
   $$('.tab').forEach(function (t) { t.addEventListener('click', function () { showPage(t.dataset.page); }); });
@@ -254,6 +255,13 @@
     $('#cfgModel').value = cfg.model || '';
     $('#cfgApiKey').value = cfg.apiKey || '';
     $('#cfgAdmin').value = cfg.adminToken || '';
+    // 模型通道
+    var ch = cfg.channel || 'mcloud';
+    $$('.chan-opt').forEach(function (b) { b.classList.toggle('selected', b.dataset.chan === ch); });
+    $('#customChanFields').style.display = ch === 'custom' ? '' : 'none';
+    $('#cfgUpstreamBase').value = cfg.upstreamBase || '';
+    $('#cfgUpstreamKey').value = cfg.upstreamKey || '';
+    $('#cfgUpstreamModel').value = cfg.upstreamModel || '';
     $('#rawCfg').value = JSON.stringify(cfg, null, 2);
     theme = cfg.theme || 'dark';
     document.body.dataset.theme = theme;
@@ -272,6 +280,10 @@
     cfg.model = $('#cfgModel').value.trim();
     cfg.apiKey = $('#cfgApiKey').value.trim();
     cfg.adminToken = $('#cfgAdmin').value.trim();
+    cfg.channel = chosenChannel;
+    cfg.upstreamBase = $('#cfgUpstreamBase').value.trim().replace(/\/+$/, '');
+    cfg.upstreamKey = $('#cfgUpstreamKey').value.trim();
+    cfg.upstreamModel = $('#cfgUpstreamModel').value.trim();
     cfg.theme = theme;
     if (hasNative && N.saveConfig(JSON.stringify(cfg))) { toast('配置已保存，代理已重启', 'ok'); $('#chatModel').textContent = prettyModel(cfg.model); }
     else toast('保存失败');
@@ -883,6 +895,87 @@
     if (!hasNative || typeof N.clearUsage !== 'function') { toast('预览模式无需清空', 'ok'); loadUsage(); return; }
     N.clearUsage(); loadUsage(); toast('统计已清空', 'ok');
   });
+
+  /* ---------- 模型通道切换 ---------- */
+  var chosenChannel = 'mcloud';
+  $$('.chan-opt').forEach(function (b) {
+    b.addEventListener('click', function () {
+      chosenChannel = b.dataset.chan;
+      $$('.chan-opt').forEach(function (x) { x.classList.remove('selected'); });
+      b.classList.add('selected');
+      $('#customChanFields').style.display = chosenChannel === 'custom' ? '' : 'none';
+      // 自动把选定通道写进配置，避免用户忘记点保存
+      cfg.channel = chosenChannel;
+      if (hasNative) N.saveConfig(JSON.stringify(cfg));
+      toast(chosenChannel === 'custom' ? '已切到自定义上游 · 填好地址后点保存' : '已切回中国移动云盘', 'ok');
+    });
+  });
+  $('#testChannel').addEventListener('click', function () {
+    // 先把当前输入暂存并保存，确保网关读到最新上游配置
+    cfg.channel = 'custom';
+    cfg.upstreamBase = $('#cfgUpstreamBase').value.trim().replace(/\/+$/, '');
+    cfg.upstreamKey = $('#cfgUpstreamKey').value.trim();
+    cfg.upstreamModel = $('#cfgUpstreamModel').value.trim();
+    if (!cfg.upstreamBase) { $('#channelResult').innerHTML = '<span class="ui-bad">请先填上游地址</span>'; return; }
+    if (hasNative) N.saveConfig(JSON.stringify(cfg));
+    $('#channelResult').innerHTML = '正在测试连通性…';
+    // 用现有的 testModel（走本地代理 = custom 透传），收到正文即成功
+    var id = cbOnce(function (r) {
+      if (r && r.ok) $('#channelResult').innerHTML = '<span class="ui-ok">✓ 连通正常</span> · ' + esc(r.latencyMs) + 'ms<br><span class="ui-meta">' + esc((r.reply || '').slice(0, 120)) + '</span>';
+      else $('#channelResult').innerHTML = '<span class="ui-bad">✗ 失败</span> · ' + esc((r && r.message) || '未知错误');
+    });
+    if (hasNative) N.testModel(id);
+    else $('#channelResult').innerHTML = '<span class="ui-meta">预览模式：真机上会发「用一句话介绍你自己」测试</span>';
+  });
+
+  /* ---------- 模型源向导 ---------- */
+  var PROXY_SOURCES = [
+    { name: 'ZeroToken', badge: '无需 Key', badgeKey: false, desc: '浏览器自动化复用网页额度，13 家平台：Claude / ChatGPT / DeepSeek / Gemini / Kimi / 豆包 / GLM 等。手机号登录对应网页即可。', meta: 'MIT · Node ≥22 + Chrome · 监听 18789', cmd: 'npm i -g zerotoken && zerotoken login kimi-web' },
+    { name: 'OpenClaw Zero-Token', badge: '无需 Key', badgeKey: false, desc: 'Playwright 抓网页 Cookie，12 家平台统一 OpenAI 网关。支持 AskOnce 多模型对比。', meta: 'MIT · Node ≥22 + pnpm + Chrome', cmd: 'git clone https://github.com/linuxhsj/openclaw-zero-token.git' },
+    { name: 'ds-free-api', badge: '无需 Key', badgeKey: false, desc: '把 DeepSeek 网页免费额度转成 OpenAI 接口，单二进制、带管理面板。需自己的 DeepSeek 账号。', meta: '开源 · Rust 单文件 · 监听 22217', cmd: 'docker run -d -p 22217:22217 ds-free-api' },
+    { name: 'g4f (GPT4Free)', badge: '无需 Key', badgeKey: false, desc: '聚合多家可访问 provider，OpenAI 兼容 API。部分 provider 免登录，部分需 Cookie/HAR。', meta: 'GPLv3 · Python 3.10+ · 监听 1337', cmd: 'python -m g4f --port 1337' }
+  ];
+  var OFFICIAL_SOURCES = [
+    { name: 'GitHub Models', badge: '免费 Key', badgeKey: true, desc: 'GPT-4o / Llama / DeepSeek 等，生成 GitHub Token 即可调用，官方稳定。', meta: 'base_url: https://models.github.ai/v1', cmd: 'https://github.com/settings/tokens' },
+    { name: 'Groq', badge: '免费 Key', badgeKey: true, desc: 'Llama / GPT-OSS 等高速推理，免费额度充足。', meta: 'base_url: https://api.groq.com/openai/v1', cmd: 'https://console.groq.com/keys' },
+    { name: 'Cerebras', badge: '免费 Key', badgeKey: true, desc: '超高速 Llama / Qwen，免费层可用。', meta: 'base_url: https://api.cerebras.ai/v1', cmd: 'https://cloud.cerebras.ai' },
+    { name: 'FreeLLMAPI', badge: '聚合免费', badgeKey: true, desc: '把 14+ 家免费额度聚合到一个 /v1，密钥 AES-256-GCM 加密存本地。需各家免费 Key。', meta: 'MIT · Node/Docker · 监听 3001', cmd: 'docker run -d -p 3001:3001 freellmapi' }
+  ];
+  function renderSources() {
+    var box = $('#proxySourceList');
+    if (box) box.innerHTML = PROXY_SOURCES.map(function (x) {
+      return '<div class="src-card"><div class="src-card-head"><strong>' + esc(x.name) + '</strong><span class="src-badge' + (x.badgeKey ? ' key' : '') + '">' + esc(x.badge) + '</span></div>'
+        + '<p class="src-desc">' + esc(x.desc) + '</p><div class="src-meta">' + esc(x.meta) + '</div>'
+        + '<div class="src-cmds"><button class="src-cmd" type="button" data-copy="' + esc(x.cmd) + '">' + esc(x.cmd) + '</button>'
+        + '<button class="src-cmd src-go" type="button" data-goto="1">去配置 →</button></div></div>';
+    }).join('');
+    var box2 = $('#officialSourceList');
+    if (box2) box2.innerHTML = OFFICIAL_SOURCES.map(function (x) {
+      return '<div class="src-card"><div class="src-card-head"><strong>' + esc(x.name) + '</strong><span class="src-badge' + (x.badgeKey ? ' key' : '') + '">' + esc(x.badge) + '</span></div>'
+        + '<p class="src-desc">' + esc(x.desc) + '</p><div class="src-meta">' + esc(x.meta) + '</div>'
+        + '<div class="src-cmds"><button class="src-cmd" type="button" data-copy="' + esc(x.cmd) + '">' + esc(x.cmd) + '</button>'
+        + '<button class="src-cmd src-go" type="button" data-goto="1">去配置 →</button></div></div>';
+    }).join('');
+    $$('#page-source .src-cmd').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (b.dataset.goto) {
+          chosenChannel = 'custom';
+          cfg.channel = 'custom';
+          if (hasNative) N.saveConfig(JSON.stringify(cfg));
+          showPage('config');
+          loadConfig();
+          toast('已切到自定义上游，请填地址', 'ok');
+        } else if (b.dataset.copy) {
+          copyText(b.dataset.copy);
+          toast('已复制命令', 'ok');
+        }
+      });
+    });
+  }
+  function copyText(t) {
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).catch(function () {});
+    else { var ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) {} document.body.removeChild(ta); }
+  }
 
   /* ---------- 启动 ---------- */
   loadConfig();

@@ -128,6 +128,22 @@
         </div>
 
         <div class="group">
+          <div class="group-title"><svg><use href="#i-globe"/></svg>模型通道</div>
+          <div class="chan-switch">
+            <button class="chan-opt selected" data-chan="mcloud" type="button"><strong>中国移动云盘</strong><small>内置免费模型 · 无需外部服务</small></button>
+            <button class="chan-opt" data-chan="custom" type="button"><strong>自定义上游</strong><small>zerotoken / g4f / 官方免费额度等</small></button>
+          </div>
+          <div id="customChanFields" style="display:none">
+            <label class="field"><span>上游地址（含 /v1）</span><input id="cfgUpstreamBase" type="text" spellcheck="false" placeholder="http://192.168.1.5:18789/v1"></label>
+            <label class="field"><span>上游密钥（可选）</span><input id="cfgUpstreamKey" type="text" spellcheck="false" placeholder="zerotoken 一般留空"></label>
+            <label class="field"><span>模型名（可选覆盖）</span><input id="cfgUpstreamModel" type="text" spellcheck="false" placeholder="如 deepseek-chat"></label>
+            <button id="testChannel" class="soft-btn" type="button"><svg><use href="#i-bolt"/></svg>测试此通道</button>
+            <div id="channelResult" class="proxy-result"></div>
+          </div>
+          <p class="usage-tip" style="margin:8px 0 0">想接入别的平台？去「模型源」页看搭建指引 →</p>
+        </div>
+
+        <div class="group">
           <div class="group-title"><svg><use href="#i-slider"/></svg>代理参数</div>
           <label class="field"><span>监听地址 host</span><input id="cfgHost" type="text" spellcheck="false"></label>
           <label class="field"><span>端口 port</span><input id="cfgPort" type="number" spellcheck="false"></label>
@@ -207,6 +223,38 @@
       </div>
     </section>
 
+    <section id="page-source" class="page">
+      <div class="scroll">
+        <div class="page-head"><h2>模型源</h2><p>免费 · 开源 · 凭证只留本机</p></div>
+        <div class="src-note">
+          <strong>原理</strong>：下面这些是<strong>开源免费反代</strong>，跑在你自己的电脑/服务器上，用你自己的网页账号登录（无需 API Key），对外提供 OpenAI 兼容接口。App 填它的地址即可切换平台。<strong>凭证全程留在本机，不经过任何第三方中转</strong>。
+        </div>
+        <div class="src-warn">
+          ⚠ 手机 App 内无法运行它们（需要 Chrome 自动化登录）。请在电脑上搭建，再把局域网地址填进「配置 → 自定义上游」。网页端调用有风控，建议用次要账号、别高频。
+        </div>
+
+        <div class="group">
+          <div class="group-title"><svg><use href="#i-key"/></svg>① 账号登录型反代（无需 API Key）</div>
+          <div id="proxySourceList"></div>
+        </div>
+
+        <div class="group">
+          <div class="group-title"><svg><use href="#i-spark"/></svg>② 官方免费额度（需免费 Key）</div>
+          <div id="officialSourceList"></div>
+        </div>
+
+        <div class="group">
+          <div class="group-title"><svg><use href="#i-info"/></svg>安全说明</div>
+          <p class="usage-tip" style="margin:0">
+            · 这些项目均为 MIT / GPL 开源，可自行审计源码。<br>
+            · 登录 Cookie 保存在你自己的设备上（zerotoken 权限 600），App 只保存上游地址。<br>
+            · 本 App 的令牌（中国移动）只发往 *.yun.139.com 官方域名，不经过上游节点。<br>
+            · 上游故障不影响内置的「中国移动云盘」通道，随时可切回。
+          </p>
+        </div>
+      </div>
+    </section>
+
     <section id="page-logs" class="page">
       <div class="page-head"><h2>运行日志</h2><p>Node 代理的标准输出与错误</p></div>
       <div class="log-meta">
@@ -252,6 +300,7 @@
     <button class="tab" data-page="config" type="button"><svg><use href="#i-slider"/></svg><span>配置</span></button>
     <button class="tab" data-page="logs" type="button"><svg><use href="#i-file"/></svg><span>日志</span></button>
     <button class="tab" data-page="usage" type="button"><svg><use href="#i-bolt"/></svg><span>用量</span></button>
+    <button class="tab" data-page="source" type="button"><svg><use href="#i-globe"/></svg><span>模型源</span></button>
     <button class="tab" data-page="chat" type="button"><svg><use href="#i-chat"/></svg><span>聊天</span></button>
   </nav>
 </div>

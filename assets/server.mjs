@@ -61,6 +61,11 @@ function loadConfig() {
     // 工具结果截断上限（字符），超出则截断并标注
     toolResultLimit: Number(process.env.TOOL_RESULT_LIMIT || f.toolResultLimit || 24000),
     adminToken: String(process.env.ADMIN_TOKEN || f.adminToken || ''),
+    // 平台通道：mcloud=中国移动云盘（默认），custom=任意 OpenAI 兼容上游（zerotoken/g4f/ds-free-api…）
+    channel: String(f.channel || 'mcloud'),
+    upstreamBase: String(f.upstreamBase || '').replace(/\/+$/, ''),
+    upstreamKey: String(f.upstreamKey || ''),
+    upstreamModel: String(f.upstreamModel || ''),
   };
 }
 
@@ -528,6 +533,58 @@ function readBody(req) {
     });
     req.on('error', reject);
   });
+}
+
+/** 自定义上游：把 OpenAI 兼容请求原样透传，SSE 逐字节转发，支持客户端中断(abort)。 */
+async function relayToUpstream(req, res, body) {
+  if (!CFG.upstreamBase) return bad(res, 400, '未配置上游地址（upstreamBase）', 'invalid_request_error');
+  const url = CFG.upstreamBase.replace(/\/+$/, '') + '/chat/completions';
+  const ac = new AbortController();
+  // 客户端断开（含 App 点停止）时立即中止上游请求，避免浪费额度
+  req.on('close', () => { try { ac.abort(); } catch {} });
+  const headers = { 'content-type': 'application/json' };
+  if (CFG.upstreamKey) headers.authorization = 'Bearer ' + CFG.upstreamKey;
+  // 若请求没带 model 或带的是中国移动默认模型，替换为上游模型
+  const payload = { ...body };
+  if (!payload.model || /^(huoshan_|blian_|vlm_|moma_)/.test(String(payload.model)) || payload.model === 'mcloud') {
+    if (CFG.upstreamModel) payload.model = CFG.upstreamModel;
+  }
+  let upstream;
+  try {
+    upstream = await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload), signal: ac.signal });
+  } catch (e) {
+    return bad(res, 502, '连接上游失败: ' + e.message, 'upstream_error');
+  }
+  if (!upstream.ok) {
+    let t = '';
+    try { t = (await upstream.text()).slice(0, 500); } catch {}
+    return bad(res, upstream.status, '上游返回 ' + upstream.status + (t ? ' · ' + t : ''), 'upstream_error');
+  }
+  // 透传上游响应头里的 content-type；其余用默认
+  const ctype = upstream.headers.get('content-type') || 'application/json; charset=utf-8';
+  res.writeHead(200, { ...cors(), 'content-type': ctype, 'cache-control': 'no-cache, no-transform', connection: 'keep-alive', 'x-accel-buffering': 'no', 'x-relay-channel': 'custom' });
+  try {
+    if (ctype.includes('text/event-stream')) {
+      const reader = upstream.body.getReader();
+      const dec = new TextDecoder();
+      let sawDone = false;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = dec.decode(value, { stream: true });
+        if (/\[DONE\]/.test(chunk)) sawDone = true;
+        if (!res.destroyed) res.write(chunk);
+      }
+      // 上游已按规范发 [DONE] 就不重复补，避免客户端收到两次结束帧
+      if (!sawDone && !res.destroyed) res.write('data: [DONE]\n\n');
+    } else {
+      const txt = await upstream.text();
+      if (!res.destroyed) res.write(txt);
+    }
+  } catch (e) {
+    dlog('relay: 读流中断', e.message);
+  }
+  if (!res.destroyed) res.end();
 }
 
 const newId = (p = 'chatcmpl') => `${p}-${crypto.randomBytes(12).toString('hex')}`;
@@ -3580,7 +3637,9 @@ const server = http.createServer(async (req, res) => {
         userIdConfigured: !!CFG.userId,
         baseUrl: CFG.baseUrl,
         model: CFG.model,
-        models: MODELS.map((m) => m.code),
+        channel: CFG.channel,
+        upstreamBase: CFG.upstreamBase,
+        models: CFG.channel === 'custom' ? [] : MODELS.map((m) => m.code),
       });
     }
 
@@ -3715,6 +3774,19 @@ document.getElementById('s').onclick=async()=>{
     }
 
     if (p === '/v1/models' || p === '/models') {
+      // 自定义通道：从上游 /models 拉取，失败返回空列表（让前端显示手动输入的模型）
+      if (CFG.channel === 'custom') {
+        if (!CFG.upstreamBase) return json(res, 200, { object: 'list', data: [], source: 'custom', error: '未配置上游地址' });
+        try {
+          const h = CFG.upstreamKey ? { authorization: 'Bearer ' + CFG.upstreamKey } : {};
+          const r = await fetch(CFG.upstreamBase.replace(/\/+$/, '') + '/models', { headers: h });
+          const j = await r.json();
+          const data = (j.data || []).map((m) => ({ id: m.id, object: 'model', owned_by: m.owned_by || 'custom', display_name: m.id }));
+          return json(res, 200, { object: 'list', data, source: 'custom' });
+        } catch (e) {
+          return json(res, 200, { object: 'list', data: [], source: 'custom', error: e.message });
+        }
+      }
       // 优先用上游实时列表（含 defaultMode 标记当前模型），失败则退回内置表
       let upstream = null;
       try {
@@ -3847,8 +3919,10 @@ document.getElementById('s').onclick=async()=>{
     }
 
     if ((p === '/v1/chat/completions' || p === '/chat/completions') && req.method === 'POST') {
-      if (!CFG.userId) await ensureUserId();
       const body = await readBody(req);
+      // 自定义通道：完全透传到外部 OpenAI 兼容上游（zerotoken/g4f 等），跳过中国移动逻辑
+      if (CFG.channel === 'custom') return await relayToUpstream(req, res, body);
+      if (!CFG.userId) await ensureUserId();
       let messages = body.messages || (body.prompt ? [{ role: 'user', content: body.prompt }] : []);
       if (!messages.length) return bad(res, 400, 'messages is required');
 

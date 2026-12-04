@@ -1,8 +1,8 @@
 {
-  "versionCode": 7,
-  "versionName": "2.5.0",
-  "changelog": "v2.5.0 更新：\n- 测速改为拉取极小的 version.json，省流量\n- 记住上次最快连接，默认优先使用；仅当本次超时才弹窗选择代理\n- 新增代理 ghproxy.felicity.land\n- 按版本号自动清理已用过的更新包（当前最新版时删除旧包）\n- 安全：令牌仅走官方域名、不经过代理节点，日志不打印令牌",
+  "versionCode": 8,
+  "versionName": "2.6.0",
+  "changelog": "v2.6.0 新增：\n- 模型通道：中国移动云盘 / 自定义 OpenAI 兼容上游，一键切换\n- 可接入 zerotoken/g4f/ds-free-api/FreeLLMAPI 等开源免费反代（账号登录、无需API Key）\n- 新增「模型源」页：反代搭建指引、一键复制命令、官方免费额度预设\n- 自定义通道支持流式透传、模型列表、连通性测试、点停止即中断\n- 安全：凭证只在你的设备上，不经过任何第三方中转",
   "apkUrl": "https://github.com/1943767778/mcloud-ai-android/releases/latest/download/MCloudAI.apk",
-  "apkSize": 35423857,
+  "apkSize": 35432049,
   "publishedAt": "2026-12-04"
 }
