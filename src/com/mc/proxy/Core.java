@@ -620,8 +620,12 @@ public final class Core {
             File d = dir();
             if (!d.exists()) d.mkdirs();
             AssetManager am = app.getAssets();
-            copyIfMissing(am, "server.mjs", new File(d, "server.mjs"));
-            copyIfMissing(am, "app-label.mjs", new File(d, "app-label.mjs"));
+            // 【修复升级后接口404】server.mjs/app-label.mjs 是程序代码，必须随 APK 升级而更新。
+            // 旧版用 copyIfMissing 只在文件不存在时复制 → 升级 APK 后工作目录仍是旧代码，
+            // 新接口（如 /api/chat-probe）自然 404，健康检查也用旧逻辑。
+            // 改为 copyIfChanged：内容有变化就覆盖，保证设备永远运行 APK 内的最新代码。
+            copyIfChanged(am, "server.mjs", new File(d, "server.mjs"));
+            copyIfChanged(am, "app-label.mjs", new File(d, "app-label.mjs"));
             copyIfMissing(am, "config.example.json", new File(d, CONFIG));
             syncUidToConfig(); // 确保 server.mjs 启动读到的 config.json 含 userId
 
@@ -678,6 +682,37 @@ public final class Core {
         while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
         os.close();
         is.close();
+    }
+
+    /** 读取 assets 文件的全部字节。 */
+    private static byte[] readAll(InputStream is) throws IOException {
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+        is.close();
+        return bos.toByteArray();
+    }
+
+    /** 逐字节比较文件与 assets 内容是否一致。 */
+    private static boolean fileEquals(File f, byte[] data) {
+        if (!f.exists() || f.length() != data.length) return false;
+        try {
+            byte[] cur = readAll(new java.io.FileInputStream(f));
+            if (cur.length != data.length) return false;
+            for (int i = 0; i < data.length; i++) if (cur[i] != data[i]) return false;
+            return true;
+        } catch (Exception e) { return false; }
+    }
+
+    /** 程序代码文件：内容变化就覆盖，保证升级 APK 后运行的是最新代码。 */
+    private static void copyIfChanged(AssetManager am, String asset, File dst) throws IOException {
+        byte[] data = readAll(am.open(asset));
+        if (fileEquals(dst, data)) return;
+        OutputStream os = new FileOutputStream(dst);
+        os.write(data);
+        os.close();
+        log("[engine] 已更新程序文件 " + dst.getName() + "（" + data.length + " 字节）");
     }
 
     private static class Reader implements Runnable {

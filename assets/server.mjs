@@ -3948,6 +3948,7 @@ const server = http.createServer(async (req, res) => {
         // 自定义通道：外部模型直接打上游，不经本地网关（网关 custom 透传也可，但直接更快）
       }
       const r = await probeStreamFirstToken(model, { firstTimeoutMs: 20000 });
+      if (!r.ok) console.warn(`[测速失败] 单模型 ${model}：${r.error || '未知错误'}`);
       return json(res, 200, { ...r, model });
     }
 
@@ -4014,6 +4015,10 @@ const server = http.createServer(async (req, res) => {
       // 2) 单个模型测速：统一走 probeStreamFirstToken（流式，测首字耗时）
       const testOne = async (t) => {
         const r = await probeStreamFirstToken(t.id, { firstTimeoutMs: 20000 });
+        if (!r.ok) {
+          // 【失败写日志】每个失败模型都记一条到日志，方便事后追溯（前端日志页可见）
+          console.warn(`[测速失败] ${t.name || t.id}（${t.id}）：${r.error || '未知错误'}${r.firstTokenMs ? ' · 首字 ' + r.firstTokenMs + 'ms' : ''}`);
+        }
         return {
           ...t,
           ok: r.ok,
@@ -4024,19 +4029,11 @@ const server = http.createServer(async (req, res) => {
         };
       };
 
-      // 3) 并发执行：mcloud 串行（账号级切模型），外部渠道并发 4
+      // 3) 【严格串行】逐个依次测试，不用并发。
+      // 用户要求：必须一个测完再测下一个，结果按模型顺序排列，便于定位。
       const results = new Array(targets.length);
-      if (CFG.channel === 'mcloud' && targets[0]?.channel === 'mcloud') {
-        for (let i = 0; i < targets.length; i++) results[i] = await testOne(targets[i]);
-      } else {
-        let cursor = 0;
-        const worker = async () => {
-          while (cursor < targets.length) {
-            const i = cursor++;
-            results[i] = await testOne(targets[i]);
-          }
-        };
-        await Promise.all([worker(), worker(), worker(), worker()]);
+      for (let i = 0; i < targets.length; i++) {
+        results[i] = await testOne(targets[i]);
       }
       const okCount = results.filter((x) => x && x.ok).length;
       const okLat = results.filter((x) => x && x.ok).map((x) => x.latencyMs).sort((a, b) => a - b);

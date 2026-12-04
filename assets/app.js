@@ -188,9 +188,12 @@
   function loadConfig() {
     try { cfg = hasNative ? JSON.parse(N.getConfig()) : { host: '127.0.0.1', port: 8787, model: 'huoshan_deepseek_v4_1_flash' }; }
     catch (e) { cfg = {}; }
-    $('#cfgHost').value = cfg.host || '127.0.0.1';
+    // 监听地址固化为本机，不接受配置里的旧值（防误改导致无法连接）
+    cfg.host = '127.0.0.1';
+    $('#cfgHost').value = '127.0.0.1';
     $('#cfgPort').value = cfg.port || 8787;
-    $('#cfgModel').value = cfg.model || '';
+    // 默认模型：按钮展示，名称从模型列表解析
+    var mn = $('#cfgModelName'); if (mn) mn.textContent = cfg.model ? prettyModel(cfg.model) + '（' + cfg.model + '）' : '点击选择…';
     $('#cfgBaseUrl').value = cfg.baseUrl || '';
     $('#cfgApiKey').value = cfg.apiKey || '';
     $('#cfgAdmin').value = cfg.adminToken || '';
@@ -217,9 +220,9 @@
     }
   }
   $('#saveCfg').addEventListener('click', function () {
-    cfg.host = $('#cfgHost').value.trim() || '127.0.0.1';
+    cfg.host = '127.0.0.1'; // 监听地址固化
     cfg.port = parseInt($('#cfgPort').value, 10) || 8787;
-    cfg.model = $('#cfgModel').value.trim();
+    // cfg.model 由模型抽屉选择，不从输入框读取
     cfg.baseUrl = $('#cfgBaseUrl').value.trim().replace(/\/+$/, '');
     cfg.apiKey = $('#cfgApiKey').value.trim();
     cfg.authEnabled = !!authEnabled;
@@ -500,6 +503,8 @@
   }
   $('#reloadModels').addEventListener('click', function () { loadModels(true); });
   $('#benchAllModels').addEventListener('click', function () { benchAllModels(); });
+  // 配置页「默认模型」按钮：点击弹出模型抽屉选择
+  var cfgModelBtn = $('#cfgModel'); if (cfgModelBtn) cfgModelBtn.addEventListener('click', function () { showModelSheet(); });
   $('#modelSearch').addEventListener('input', function () { renderModels($('#modelSearch').value); });
   // 一键测速：遍历「本账号可用」的所有模型，流式测首字耗时（与单模型测试口径一致）
   function benchAllModels() {
@@ -664,7 +669,7 @@
   $('#pickSave').addEventListener('click', savePickedModels);
   function switchModel(id, name) {
     cfg.model = id;
-    var cfgModelEl = $('#cfgModel'); if (cfgModelEl) cfgModelEl.value = id;
+    var mn = $('#cfgModelName'); if (mn) mn.textContent = prettyModel(id) + '（' + id + '）';
     if (hasNative) {
       N.saveConfig(JSON.stringify(cfg));
       toast('已切换默认模型：' + (name || prettyModel(id)), 'ok');
@@ -702,7 +707,8 @@
     var box = $('#healthResult');
     if (box) { showResult('#healthResult', '<div class="ui-title">正在全面检测…</div><div class="ui-meta">实测 userId / 模型列表 / 真实对话，请稍候</div>'); }
     var done = function (r) {
-      var d = (r && r.data && r.data.deep) || (r && r.deep) || {};
+      // 兼容：优先 deep 字段；旧版可能把 checks 放顶层。都取不到则用空对象走失败提示。
+      var d = (r && r.data && r.data.deep) || (r && r.deep) || (r && r.data && r.data.checks ? r.data : (r && r.checks ? r : {})) || {};
       var checks = d.checks || [];
       var allOk = d.ok === true && checks.length > 0 && checks.every(function (c) { return c.ok !== false; });
       var nameMap = { userId: '令牌 / userId', models: '模型列表', chat: '真实对话' };
