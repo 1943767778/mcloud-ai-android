@@ -56,7 +56,7 @@ public class AppBridge {
     /* ---------- 基础 ---------- */
 
     @JavascriptInterface
-    public String getVersion() { return "2.2.0"; }
+    public String getVersion() { return UpdateManager.appVersionName(); }
 
     @JavascriptInterface
     public String getRuntimeInfo() {
@@ -198,6 +198,22 @@ public class AppBridge {
 
     @JavascriptInterface
     public String getBestProxy() { return UpdateManager.getBestProxy(); }
+
+    @JavascriptInterface
+    public String proxyList() { return UpdateManager.proxyList(); }
+
+    @JavascriptInterface
+    public void setProxy(final String prefix) { UpdateManager.setProxy(prefix); }
+
+    @JavascriptInterface
+    public void setCustomProxy(final String prefix) { UpdateManager.setCustomProxy(prefix); }
+
+    @JavascriptInterface
+    public void autoSelectProxy(final String cb) {
+        pool.execute(new Runnable() {
+            public void run() { emitRaw(cb, UpdateManager.benchmark()); }
+        });
+    }
 
     @JavascriptInterface
     public void downloadUpdate(final String apkUrl, final String cb) {

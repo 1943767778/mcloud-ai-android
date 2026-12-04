@@ -1,6 +1,7 @@
 package com.mc.proxy;
 
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.os.Build;
 
 import org.json.JSONArray;
@@ -53,7 +54,77 @@ public final class UpdateManager {
     private static volatile String bestProxy = PROXIES[0][1];   // 默认最快节点
     private static volatile long bestLatencyMs = -1;
 
-    public static void init(Context c) { app = c.getApplicationContext(); }
+    private static final String PROXY_PREF = "mcloud_update_proxy";
+    private static final String KEY_PROXY = "proxy_prefix";
+
+    public static void init(Context c) {
+        app = c.getApplicationContext();
+        // 恢复用户手动选择的代理（默认用内置最优）
+        try {
+            android.content.SharedPreferences sp = app.getSharedPreferences(PROXY_PREF, Context.MODE_PRIVATE);
+            String saved = sp.getString(KEY_PROXY, null);
+            if (saved != null) bestProxy = saved;
+        } catch (Exception ignored) {}
+    }
+
+    /** 从安装包读取版本名/版本码（唯一真相源，不再依赖硬编码 BuildConfig）。 */
+    public static String appVersionName() {
+        try {
+            return app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName;
+        } catch (Exception e) { return BuildConfig.VERSION_NAME; }
+    }
+    public static int appVersionCode() {
+        try {
+            return app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionCode;
+        } catch (Exception e) { return BuildConfig.VERSION_CODE; }
+    }
+
+    /** 设置代理前缀（空串=直连，null=恢复自动最优）。持久化保存。 */
+    public static void setProxy(String prefix) {
+        if (prefix == null) {
+            bestProxy = PROXIES[0][1];
+        } else {
+            bestProxy = prefix;
+            try {
+                app.getSharedPreferences(PROXY_PREF, Context.MODE_PRIVATE).edit().putString(KEY_PROXY, prefix).apply();
+            } catch (Exception ignored) {}
+        }
+    }
+
+    /** 返回内置代理节点列表 JSON（供前端"选择代理"展示）。 */
+    public static String proxyList() {
+        JSONArray arr = new JSONArray();
+        try {
+            for (String[] p : PROXIES) {
+                JSONObject o = new JSONObject();
+                o.put("name", p[0]);
+                o.put("prefix", p[1]);
+                o.put("selected", p[1].equals(bestProxy));
+                arr.put(o);
+            }
+            // 手动输入的自定义代理
+            android.content.SharedPreferences sp = app.getSharedPreferences(PROXY_PREF, Context.MODE_PRIVATE);
+            String custom = sp.getString("custom_proxy", "");
+            if (custom != null && !custom.isEmpty()) {
+                JSONObject o = new JSONObject();
+                o.put("name", "自定义"); o.put("prefix", custom);
+                o.put("selected", custom.equals(bestProxy)); o.put("custom", true);
+                arr.put(o);
+            }
+            JSONObject res = new JSONObject();
+            res.put("nodes", arr);
+            res.put("current", bestProxy);
+            return res.toString();
+        } catch (Exception e) { return "{\"nodes\":[]}"; }
+    }
+
+    /** 设置自定义代理前缀（前端手动输入）。 */
+    public static void setCustomProxy(String prefix) {
+        bestProxy = prefix == null ? "" : prefix.trim();
+        try {
+            app.getSharedPreferences(PROXY_PREF, Context.MODE_PRIVATE).edit().putString("custom_proxy", bestProxy).apply();
+        } catch (Exception ignored) {}
+    }
 
     /** 把 GitHub 链接按节点拼成代理 URL。 */
     public static String proxyUrl(String proxyPrefix, String githubUrl) {
@@ -144,7 +215,7 @@ public final class UpdateManager {
             res.put("bestLatency", bestMs == Long.MAX_VALUE ? -1 : bestMs);
             res.put("nodes", sorted);
         } catch (Exception ignored) {}
-        Core.log("[update] 测速完成，最优节点 " + best + " (" + bestLatencyMs + "ms)");
+        // 测速日志静默：避免进入软件自动检查时污染日志
         return res.toString();
     }
 
@@ -167,11 +238,11 @@ public final class UpdateManager {
             String body = streamToString(c.getInputStream());
             JSONObject v = new JSONObject(body);
             int remoteCode = v.optInt("versionCode", 0);
-            int localCode = BuildConfig.VERSION_CODE;
+            int localCode = appVersionCode();
             JSONObject res = new JSONObject();
             res.put("ok", true);
             res.put("proxy", prefix);
-            res.put("localVersion", BuildConfig.VERSION_NAME);
+            res.put("localVersion", appVersionName());
             res.put("remoteVersion", v.optString("versionName", ""));
             res.put("hasUpdate", remoteCode > localCode);
             res.put("changelog", v.optString("changelog", ""));
@@ -229,12 +300,17 @@ public final class UpdateManager {
             long done = 0;
             int n;
             int lastPct = -1;
+            long lastDone = 0;
             while ((n = is.read(buf)) > 0) {
                 os.write(buf, 0, n);
                 done += n;
                 int pct = total > 0 ? (int) (done * 100 / total) : -1;
-                if (pct != lastPct && pct % 5 == 0) {
+                // 每次百分比变化即发（保证进度实时），total<=0 时每 256KB 也发一次
+                boolean changed = (pct != lastPct);
+                boolean byBytes = (total <= 0 && (done / 262144) > (lastDone / 262144));
+                if (changed || byBytes) {
                     lastPct = pct;
+                    lastDone = done;
                     emitProgress(cb, pct, done, total);
                 }
             }

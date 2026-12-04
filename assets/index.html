@@ -315,6 +315,48 @@
   </div>
 </div>
 
+<!-- 更新向导弹窗：代理选择 → 检查更新 → 下载 → 安装 -->
+<div id="updateSheet" class="sheet" aria-hidden="true">
+  <div class="drawer-mask" data-close="update"></div>
+  <div class="sheet-panel">
+    <div class="drawer-head"><strong>检查更新</strong><button class="icon-btn" data-close="update" type="button">✕</button></div>
+
+    <div class="upd-step" id="updStepProxy">
+      <div class="upd-step-title"><span class="upd-step-no">1</span>选择下载代理</div>
+      <p class="sheet-tip">GitHub 直连常不稳定，选一个代理节点用于检查与下载。</p>
+      <div class="upd-proxy-list" id="updProxyList"><div class="empty-hint">正在读取代理节点…</div></div>
+      <div class="upd-custom-row">
+        <input id="updCustomProxy" class="setup-input" type="text" spellcheck="false" placeholder="或手动输入代理前缀，如 https://gh-proxy.com/">
+        <button id="updUseCustom" class="soft-btn" type="button">使用</button>
+      </div>
+      <button id="updAutoSelect" class="primary-btn" type="button"><svg><use href="#i-bolt"/></svg>自动选择（测速选最优）</button>
+      <button id="updProxyNext" class="soft-btn wide" type="button">下一步：检查更新</button>
+    </div>
+
+    <div class="upd-step" id="updStepCheck" style="display:none">
+      <div class="upd-step-title"><span class="upd-step-no">2</span>检查更新</div>
+      <div class="upd-check-status" id="updCheckStatus">准备检查…</div>
+      <div class="upd-changelog" id="updChangelog"></div>
+      <button id="updDoCheck" class="primary-btn" type="button"><svg><use href="#i-refresh"/></svg>检查更新</button>
+      <div class="upd-actions" id="updDownloadWrap" style="display:none">
+        <button id="updDownloadBtn" class="primary-btn" type="button"><svg><use href="#i-file"/></svg>下载更新</button>
+      </div>
+      <div class="download-wrap" id="updProgress">
+        <div class="progress"><i id="updBar"></i></div>
+        <span id="updProgressText">准备下载…</span>
+      </div>
+      <div class="upd-install-box" id="updInstallBox" style="display:none">
+        <div class="upd-install-title">✓ 下载完成</div>
+        <p>安装包已下载到本地，是否立即安装？</p>
+        <div class="row2">
+          <button id="updInstall" class="primary-btn" type="button">立即安装</button>
+          <button id="updLater" class="soft-btn" type="button">稍后</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast"></div>
 <script src="app.js"></script>
 </body>

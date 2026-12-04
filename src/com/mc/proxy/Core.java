@@ -76,7 +76,6 @@ public final class Core {
             if (!uid.equals(o.optString("userId", ""))) {
                 o.put("userId", uid);
                 saveConfig(o);
-                log("[userId] 已从持久化存储恢复 userId = " + uid);
             }
         } catch (Exception ignored) {}
     }
@@ -266,10 +265,8 @@ public final class Core {
                 o.put("userId", id);
                 persistUid(id);
                 saveConfig(o);
-                log("[userId] 原生通道获取到 userId = " + id + "（已持久化）");
                 if (isRunning()) restart();
             } else {
-                log("[userId] 原生通道未返回 userId: " + body.substring(0, Math.min(160, body.length())));
             }
             return id;
         } catch (Exception e) {
@@ -296,13 +293,13 @@ public final class Core {
                         if (!c.optString("userId", "").isEmpty()) { cancelUserIdAutoFill(); return; }
                         String got = resolveUserIdDirect();
                         if (!got.isEmpty()) {
-                            log("[userId] 自动补全完成，停止轮询");
                             cancelUserIdAutoFill();
                         }
-                    } catch (Throwable ignored) {}
+                    } catch (Throwable t) {
+                        log("[userId] 自动补全轮询出错: " + t.getMessage());
+                    }
                 }
             }, 6, 12, TimeUnit.SECONDS);
-            log("[userId] 自动补全轮询已启动（每 12s，成功即停）");
         } catch (Throwable ignored) {}
     }
 

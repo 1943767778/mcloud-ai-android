@@ -25,7 +25,16 @@
     }, 160);
   }
   window.Native = {
-    getVersion: function () { return '2.2.0'; },
+    getVersion: function () { return '2.3.0'; },
+    proxyList: function () { return JSON.stringify({ current: 'https://gh-proxy.com/', nodes: [
+      { name: 'gh-proxy.com', prefix: 'https://gh-proxy.com/' },
+      { name: 'ghproxy.cn', prefix: 'https://ghproxy.cn/' },
+      { name: 'gh-proxy.net', prefix: 'https://gh-proxy.net/' },
+      { name: '直连 GitHub', prefix: '' }
+    ] }); },
+    setProxy: function () {},
+    setCustomProxy: function () {},
+    autoSelectProxy: function (id) { cb(id, { best: 'https://gh-proxy.com/', bestLatency: 320 }); },
     getRuntimeInfo: function () { return JSON.stringify({ abi: 'arm64-v8a', sdk: 33, libDir: '/data/app/lib/arm64', workDir: '/data/user/0/com.mc.proxy/files/proxy' }); },
     getConfig: function () { return JSON.stringify(cfg); },
     saveConfig: function (s) { try { cfg = JSON.parse(s); } catch (e) {} return true; },
@@ -46,10 +55,10 @@
     downloadUpdate: function (url, id) {
       var pct = 0;
       var t = setInterval(function () {
-        pct += 10;
+        pct += 7;
         cb(id, { type: 'progress', pct: pct, done: pct * 356515, total: 35651584 });
         if (pct >= 100) { clearInterval(t); cb(id, { type: 'done', ok: true, path: '/preview/MCloudAI.apk' }); }
-      }, 180);
+      }, 120);
     },
     installApk: function () { alert('预览模式：真机上会调用系统安装器'); return true; },
     sessions: function (action, payload) {

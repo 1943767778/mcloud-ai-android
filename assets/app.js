@@ -26,6 +26,12 @@
     pending[id] = function (r) { delete pending[id]; fn(r); };
     return id;
   }
+  // 多次回调（如下载进度）：不自动删除，由调用方在结束时清理
+  function cbPersistent(fn) {
+    var id = 'c' + (++seq);
+    pending[id] = fn;
+    return id;
+  }
 
   /* ---------- 网络 ---------- */
   function api(method, path, body) {
@@ -212,7 +218,7 @@
           .catch(function (e) { toast(e.message, 'bad'); });
       } else if (a === 'models') { showModelSheet(); }
       else if (a === 'token') { showPage('config'); }
-      else if (a === 'update') { runCheckUpdate(true); }
+      else if (a === 'update') { openUpdateSheet(); }
       else if (a === 'copyaddr') {
         var st = runtimeStatus();
         var addr = 'http://' + (st.host || '127.0.0.1') + ':' + (st.port || 8787) + '/v1';
@@ -334,91 +340,168 @@
     toast('日志已复制', 'ok');
   });
 
-  /* ---------- 自动更新 ---------- */
-  var latestApk = null;
+  /* ---------- 自动更新向导 ---------- */
+  var latestApk = null, chosenProxy = null;
   function updStatus(html) { $('#updateStatus').innerHTML = html; }
-  // hideStatus=true 时只弹 toast（首页快捷入口用），有新版本再跳到配置页展示详情
-  function runCheckUpdate(hideStatus) {
-    if (!hasNative) { toast('预览模式不能检查更新'); return; }
-    if (!hideStatus) {
-      updStatus('正在检查更新（自动选最优节点）…');
-      $('#updateInfo').className = 'update-info';
-    } else toast('正在检查更新…');
+
+  // 打开更新弹窗：默认展示"选择代理"步骤
+  function openUpdateSheet(auto) {
+    $('#updateSheet').classList.add('open');
+    $('#updateSheet').setAttribute('aria-hidden', 'false');
+    $('#updStepProxy').style.display = '';
+    $('#updStepCheck').style.display = 'none';
+    $('#updInstallBox').style.display = 'none';
+    $('#updProgress').className = 'download-wrap';
+    $('#updDownloadWrap').style.display = 'none';
+    $('#updChangelog').innerHTML = '';
+    $('#updCheckStatus').innerHTML = '准备检查…';
+    loadProxyList();
+  }
+  // 自动检查（进入软件时静默）：不弹窗，发现新版本才轻提示
+  function autoCheckUpdate() {
+    if (!hasNative) return;
     var id = cbOnce(function (r) {
-      if (!r || !r.ok) {
-        if (!hideStatus) updStatus('当前版本 v2.2.0');
-        toast((r && r.message) || '检查失败', 'bad'); return;
-      }
+      if (!r || !r.ok) return; // 静默失败，不打扰
       var v = r.remoteVersion || '?';
       if (r.hasUpdate) {
         latestApk = r.apkUrl;
-        if (!hideStatus) {
-          updStatus('发现新版本 <span class="new">v' + esc(v) + '</span> · 当前 v' + esc(r.localVersion));
-          var size = r.apkSize ? ' · ' + (r.apkSize / 1048576).toFixed(1) + ' MB' : '';
-          $('#updateInfo').innerHTML = '<div class="ui-title">v' + esc(v) + ' 更新' + size + '</div>'
-            + '<div class="ui-changelog">' + esc(r.changelog || '暂无更新说明') + '</div>'
-            + '<div class="ui-actions">'
-            + '<button class="soft-btn" id="downloadBtn" type="button">下载更新</button>'
-            + '</div>';
-          $('#updateInfo').className = 'update-info show';
-          $('#downloadBtn').addEventListener('click', startDownload);
-        } else {
-          toast('发现新版本 v' + v + ' · 到配置页下载', 'ok');
-        }
+        updStatus('发现新版本 <span class="new">v' + esc(v) + '</span> · 当前 v' + esc(r.localVersion));
+        toast('发现新版本 v' + v + ' · 点此更新', 'ok');
       } else {
-        if (!hideStatus) updStatus('✓ 已是最新版本 v' + esc(v));
-        toast('已是最新版本 v' + v, 'ok');
+        updStatus('✓ 已是最新版本 v' + esc(v));
       }
     });
     N.checkUpdate(id);
   }
-  $('#checkUpdate').addEventListener('click', function () { runCheckUpdate(false); });
 
-  $('#benchProxy').addEventListener('click', function () {
-    if (!hasNative) { toast('预览模式不能测速'); return; }
-    var box = $('#proxyResult');
-    box.innerHTML = '<div class="proxy-row"><span class="pr-name">正在并发测速全部节点…</span></div>';
-    var id = cbOnce(function (r) {
-      if (!r || !r.nodes) { box.innerHTML = ''; toast('测速失败', 'bad'); return; }
-      box.innerHTML = r.nodes.map(function (n) {
-        var lat = n.latency > 0 ? n.latency + ' ms' : '超时';
-        var cls = n.latency > 0 ? (n.latency < 1500 ? 'good' : '') : 'bad';
-        var isBest = n.prefix === r.best && n.latency > 0;
-        return '<div class="proxy-row' + (isBest ? ' best' : '') + '">'
-          + '<span class="pr-name">' + esc(n.name) + '</span>'
-          + '<span class="pr-lat ' + cls + '">' + lat + '</span>'
-          + (isBest ? '<span class="pr-flag">最优</span>' : '') + '</div>';
+  // 代理列表：自动选择 / 内置节点 / 自定义
+  function loadProxyList() {
+    var box = $('#updProxyList');
+    if (!hasNative || typeof N.proxyList !== 'function') {
+      box.innerHTML = '<div class="upd-proxy-item selected"><span class="upi-radio"></span><span class="upi-body"><strong>gh-proxy.com</strong><small>https://gh-proxy.com/</small></span></div>';
+      return;
+    }
+    try {
+      var d = JSON.parse(N.proxyList());
+      var nodes = d.nodes || [], cur = d.current || '';
+      box.innerHTML = nodes.map(function (n) {
+        var sel = n.prefix === cur;
+        return '<button class="upd-proxy-item' + (sel ? ' selected' : '') + '" type="button" data-proxy="' + esc(n.prefix) + '">'
+          + '<span class="upi-radio"></span><span class="upi-body"><strong>' + esc(n.name) + '</strong><small>' + esc(n.prefix || '直连 GitHub') + '</small></span>'
+          + '</button>';
       }).join('');
-      toast('测速完成，最优：' + (r.best || '无'), 'ok');
+      $$('#updProxyList .upd-proxy-item').forEach(function (b) {
+        b.addEventListener('click', function () {
+          chosenProxy = b.dataset.proxy;
+          if (hasNative) N.setProxy(chosenProxy);
+          $$('#updProxyList .upd-proxy-item').forEach(function (x) { x.classList.remove('selected'); });
+          b.classList.add('selected');
+          toast('已选择代理：' + (b.querySelector('strong').textContent), 'ok');
+        });
+      });
+      chosenProxy = cur;
+    } catch (e) { box.innerHTML = '<div class="empty-hint">读取代理失败</div>'; }
+  }
+  $('#updAutoSelect').addEventListener('click', function () {
+    if (!hasNative || typeof N.autoSelectProxy !== 'function') { toast('预览模式：已自动选择 gh-proxy.com', 'ok'); return; }
+    var btn = $('#updAutoSelect'); btn.disabled = true; btn.textContent = '正在测速选择…';
+    var id = cbOnce(function (r) {
+      btn.disabled = false; btn.innerHTML = '<svg><use href="#i-bolt"/></svg>自动选择（测速选最优）';
+      if (r && r.best) {
+        chosenProxy = r.best;
+        toast('已自动选择最优：' + (r.best || '直连'), 'ok');
+        loadProxyList();
+      } else toast('测速失败，请手动选择', 'bad');
     });
-    N.benchmarkProxies(id);
+    N.autoSelectProxy(id);
+  });
+  $('#updUseCustom').addEventListener('click', function () {
+    var v = $('#updCustomProxy').value.trim();
+    if (!v) { toast('请输入代理前缀', 'bad'); return; }
+    if (!/^https?:\/\//.test(v)) v = 'https://' + v;
+    if (!v.endsWith('/')) v += '/';
+    chosenProxy = v;
+    if (hasNative && typeof N.setCustomProxy === 'function') N.setCustomProxy(v);
+    toast('已使用自定义代理', 'ok');
+    loadProxyList();
+  });
+  $('#updProxyNext').addEventListener('click', function () {
+    $('#updStepProxy').style.display = 'none';
+    $('#updStepCheck').style.display = '';
+    doCheckUpdate();
   });
 
+  // 步骤 2：检查更新
+  function doCheckUpdate() {
+    if (!hasNative) {
+      $('#updCheckStatus').innerHTML = '当前版本 v2.3.0<br>发现新版本 v2.4.0（预览模拟）';
+      $('#updChangelog').textContent = '1. 预览演示\n2. 真机上会读取线上 version.json';
+      latestApk = 'https://example.invalid/MCloudAI.apk';
+      $('#updDownloadWrap').style.display = '';
+      return;
+    }
+    $('#updCheckStatus').innerHTML = '正在检查更新…';
+    $('#updChangelog').innerHTML = '';
+    $('#updDownloadWrap').style.display = 'none';
+    var id = cbOnce(function (r) {
+      if (!r || !r.ok) { $('#updCheckStatus').innerHTML = '<span class="ui-bad">检查失败</span> · ' + esc((r && r.message) || '未知错误'); return; }
+      var v = r.remoteVersion || '?';
+      if (r.hasUpdate) {
+        latestApk = r.apkUrl;
+        var size = r.apkSize ? ' · ' + (r.apkSize / 1048576).toFixed(1) + ' MB' : '';
+        $('#updCheckStatus').innerHTML = '发现新版本 <span class="new">v' + esc(v) + '</span> · 当前 v' + esc(r.localVersion) + size;
+        $('#updChangelog').textContent = r.changelog || '暂无更新说明';
+        $('#updDownloadWrap').style.display = '';
+        updStatus('发现新版本 <span class="new">v' + esc(v) + '</span> · 当前 v' + esc(r.localVersion));
+      } else {
+        $('#updCheckStatus').innerHTML = '✓ 已是最新版本 v' + esc(v);
+        updStatus('✓ 已是最新版本 v' + esc(v));
+      }
+    });
+    N.checkUpdate(id);
+  }
+  $('#checkUpdate').addEventListener('click', openUpdateSheet);
+  $('#updDoCheck').addEventListener('click', doCheckUpdate);
+
+  // 下载 + 进度 + 安装询问
   function startDownload() {
     if (!latestApk) { toast('没有可用的更新包', 'bad'); return; }
-    $('#downloadWrap').className = 'download-wrap show';
-    $('#downloadBar').style.width = '0';
-    $('#downloadText').textContent = '开始下载…';
-    var id = cbOnce(function (r) {
+    $('#updProgress').className = 'download-wrap show';
+    $('#updBar').style.width = '0';
+    $('#updProgressText').textContent = '开始下载…';
+    $('#updInstallBox').style.display = 'none';
+    var id = cbPersistent(function (r) {
       if (r.type === 'progress') {
-        $('#downloadBar').style.width = (r.pct || 0) + '%';
-        $('#downloadText').textContent = '下载中 ' + (r.pct || 0) + '% · ' + Math.round((r.done || 0) / 1048576) + ' MB';
+        var pct = (r.pct || 0) > 0 ? r.pct : 0;
+        $('#updBar').style.width = pct + '%';
+        var mb = r.done ? (r.done / 1048576).toFixed(1) + ' MB' : '';
+        var totalMb = r.total && r.total > 0 ? ' / ' + (r.total / 1048576).toFixed(1) + ' MB' : '';
+        $('#updProgressText').textContent = (pct > 0 ? pct + '% · ' : '') + mb + totalMb;
       } else if (r.type === 'done') {
+        delete pending[id]; // 结束清理，避免内存泄漏
         if (r.ok) {
-          $('#downloadBar').style.width = '100%';
-          $('#downloadText').textContent = '下载完成，准备安装…';
-          toast('下载完成', 'ok');
-          setTimeout(function () {
-            if (hasNative && !N.installApk()) toast('无法自动安装，请允许安装未知来源', 'bad');
-          }, 500);
+          $('#updBar').style.width = '100%';
+          $('#updProgressText').textContent = '下载完成';
+          $('#updInstallBox').style.display = '';
         } else {
-          $('#downloadText').textContent = '下载失败：' + (r.path || '未知错误');
+          $('#updProgressText').textContent = '下载失败：' + (r.path || '未知错误');
           toast('下载失败', 'bad');
         }
       }
     });
     N.downloadUpdate(latestApk, id);
   }
+  $('#updDownloadBtn').addEventListener('click', startDownload);
+  $('#updInstall').addEventListener('click', function () {
+    if (!hasNative || !N.installApk()) toast('无法自动安装，请允许安装未知来源', 'bad');
+  });
+  $('#updLater').addEventListener('click', function () { toast('安装包已保存，可稍后在通知栏安装', 'ok'); });
+
+  // 配置页"测速节点"按钮：也打开更新向导的代理步骤
+  $('#benchProxy').addEventListener('click', function () {
+    openUpdateSheet();
+    $('#updAutoSelect').click();
+  });
 
   /* ---------- 模型（独立通道） ---------- */
   function prettyModel(code) {
@@ -438,7 +521,7 @@
   $('#reloadModels').addEventListener('click', function () { loadModels(true); });
   $$('[data-close]').forEach(function (b) {
     b.addEventListener('click', function () {
-      var m = { session: '#sessionDrawer', model: '#modelSheet', edit: '#editSheet', token: '#tokenSheet' };
+      var m = { session: '#sessionDrawer', model: '#modelSheet', edit: '#editSheet', token: '#tokenSheet', update: '#updateSheet' };
       openSheet(m[b.dataset.close] || '#editSheet', false);
     });
   });
@@ -794,6 +877,14 @@
   loadConfig();
   refreshStatus();
   bindSuggest();
+  // 版本号从安装包读取，动态显示（不再固定写死）
+  if (hasNative && typeof N.getVersion === 'function') {
+    var appVer = N.getVersion();
+    $('#verText').textContent = appVer;
+    $('#updateStatus').innerHTML = '当前版本 v' + esc(appVer);
+  }
+  // 进入软件自动检查更新（静默，不写日志，仅发现新版本时轻提示）
+  setTimeout(function () { if (hasNative) autoCheckUpdate(); }, 800);
   // 恢复上次会话
   if (hasNative) {
     var d = sess('list');
