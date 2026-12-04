@@ -211,6 +211,7 @@
           .catch(function (e) { toast(e.message, 'bad'); });
       } else if (a === 'models') { showModelSheet(); }
       else if (a === 'token') { showPage('config'); }
+      else if (a === 'update') { runCheckUpdate(true); }
       else if (a === 'copyaddr') {
         var st = runtimeStatus();
         var addr = 'http://' + (st.host || '127.0.0.1') + ':' + (st.port || 8787) + '/v1';
@@ -335,31 +336,42 @@
   /* ---------- 自动更新 ---------- */
   var latestApk = null;
   function updStatus(html) { $('#updateStatus').innerHTML = html; }
-  $('#checkUpdate').addEventListener('click', function () {
+  // hideStatus=true 时只弹 toast（首页快捷入口用），有新版本再跳到配置页展示详情
+  function runCheckUpdate(hideStatus) {
     if (!hasNative) { toast('预览模式不能检查更新'); return; }
-    updStatus('正在检查更新（自动选最优节点）…');
-    $('#updateInfo').className = 'update-info';
+    if (!hideStatus) {
+      updStatus('正在检查更新（自动选最优节点）…');
+      $('#updateInfo').className = 'update-info';
+    } else toast('正在检查更新…');
     var id = cbOnce(function (r) {
-      if (!r || !r.ok) { updStatus('当前版本 v2.2.0'); toast((r && r.message) || '检查失败', 'bad'); return; }
+      if (!r || !r.ok) {
+        if (!hideStatus) updStatus('当前版本 v2.2.0');
+        toast((r && r.message) || '检查失败', 'bad'); return;
+      }
       var v = r.remoteVersion || '?';
       if (r.hasUpdate) {
-        updStatus('发现新版本 <span class="new">v' + esc(v) + '</span> · 当前 v' + esc(r.localVersion));
         latestApk = r.apkUrl;
-        var size = r.apkSize ? ' · ' + (r.apkSize / 1048576).toFixed(1) + ' MB' : '';
-        $('#updateInfo').innerHTML = '<div class="ui-title">v' + esc(v) + ' 更新' + size + '</div>'
-          + '<div class="ui-changelog">' + esc(r.changelog || '暂无更新说明') + '</div>'
-          + '<div class="ui-actions">'
-          + '<button class="soft-btn" id="downloadBtn" type="button">下载更新</button>'
-          + '</div>';
-        $('#updateInfo').className = 'update-info show';
-        $('#downloadBtn').addEventListener('click', startDownload);
+        if (!hideStatus) {
+          updStatus('发现新版本 <span class="new">v' + esc(v) + '</span> · 当前 v' + esc(r.localVersion));
+          var size = r.apkSize ? ' · ' + (r.apkSize / 1048576).toFixed(1) + ' MB' : '';
+          $('#updateInfo').innerHTML = '<div class="ui-title">v' + esc(v) + ' 更新' + size + '</div>'
+            + '<div class="ui-changelog">' + esc(r.changelog || '暂无更新说明') + '</div>'
+            + '<div class="ui-actions">'
+            + '<button class="soft-btn" id="downloadBtn" type="button">下载更新</button>'
+            + '</div>';
+          $('#updateInfo').className = 'update-info show';
+          $('#downloadBtn').addEventListener('click', startDownload);
+        } else {
+          toast('发现新版本 v' + v + ' · 到配置页下载', 'ok');
+        }
       } else {
-        updStatus('✓ 已是最新版本 v' + esc(v));
-        toast('已是最新版本', 'ok');
+        if (!hideStatus) updStatus('✓ 已是最新版本 v' + esc(v));
+        toast('已是最新版本 v' + v, 'ok');
       }
     });
     N.checkUpdate(id);
-  });
+  }
+  $('#checkUpdate').addEventListener('click', function () { runCheckUpdate(false); });
 
   $('#benchProxy').addEventListener('click', function () {
     if (!hasNative) { toast('预览模式不能测速'); return; }
