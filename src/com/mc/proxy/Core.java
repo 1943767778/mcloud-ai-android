@@ -36,7 +36,10 @@ public final class Core {
 
     public interface LogListener { void onLog(String line); }
 
-    public static void init(Context c) { app = c.getApplicationContext(); }
+    public static void init(Context c) {
+        app = c.getApplicationContext();
+        syncUidToConfig(); // 启动时把持久化的 userId 同步回 config.json（server.mjs 直接读该文件）
+    }
 
     /* ---------------- 路径与配置 ---------------- */
 
@@ -48,6 +51,36 @@ public final class Core {
         return new File(dir(), CONFIG);
     }
 
+    /* ---------------- userId 独立持久化（SharedPreferences，server 和前端都碰不到） ---------------- */
+    private static final String PREF = "mcloud_core";
+    private static final String KEY_UID = "userId_persist";
+
+    private static void persistUid(String id) {
+        if (app == null || id == null || id.isEmpty()) return;
+        app.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY_UID, id).apply();
+    }
+
+    private static String storedUid() {
+        if (app == null) return "";
+        return app.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY_UID, "");
+    }
+
+    /** 把独立存储里的 userId 同步进 config.json 物理文件（server.mjs 直接读该文件）。 */
+    public static void syncUidToConfig() {
+        String uid = storedUid();
+        if (uid.isEmpty()) return;
+        try {
+            File f = configFile();
+            if (!f.exists()) return;
+            JSONObject o = new JSONObject(readFile(f));
+            if (!uid.equals(o.optString("userId", ""))) {
+                o.put("userId", uid);
+                saveConfig(o);
+                log("[userId] 已从持久化存储恢复 userId = " + uid);
+            }
+        } catch (Exception ignored) {}
+    }
+
     public static JSONObject config() {
         JSONObject o = new JSONObject();
         try {
@@ -55,11 +88,21 @@ public final class Core {
             if (f.exists()) o = new JSONObject(readFile(f));
         } catch (Exception ignored) {
         }
+        // 兜底：config.json 里没有 userId 时，从独立存储恢复，避免被旧配置覆盖后丢失
+        if (o.optString("userId", "").isEmpty()) {
+            String uid = storedUid();
+            if (!uid.isEmpty()) { try { o.put("userId", uid); } catch (Exception ignored) {} }
+        }
         return o;
     }
 
     public static boolean saveConfig(JSONObject o) {
         try {
+            // 防止被不含 userId 的配置（前端保存/恢复默认）覆盖：补回持久化值
+            if (o.optString("userId", "").isEmpty()) {
+                String uid = storedUid();
+                if (!uid.isEmpty()) o.put("userId", uid);
+            }
             File d = dir();
             if (!d.exists()) d.mkdirs();
             File tmp = new File(d, CONFIG + ".tmp");
@@ -69,6 +112,8 @@ public final class Core {
             os.close();
             File target = configFile();
             if (target.exists() && !target.delete()) return false;
+            String uid = o.optString("userId", "");
+            if (!uid.isEmpty()) persistUid(uid); // 同步到独立存储
             return tmp.renameTo(target);
         } catch (Exception e) {
             log("[config] 写入失败: " + e.getMessage());
@@ -219,8 +264,9 @@ public final class Core {
             if (!id.isEmpty()) {
                 JSONObject o = config();
                 o.put("userId", id);
+                persistUid(id);
                 saveConfig(o);
-                log("[userId] 原生通道获取到 userId = " + id);
+                log("[userId] 原生通道获取到 userId = " + id + "（已持久化）");
                 if (isRunning()) restart();
             } else {
                 log("[userId] 原生通道未返回 userId: " + body.substring(0, Math.min(160, body.length())));
@@ -230,6 +276,41 @@ public final class Core {
             log("[userId] 原生通道获取失败: " + e.getMessage());
             return "";
         }
+    }
+
+    /* ---------------- userId 自动补全（定时轮询，成功即停） ---------------- */
+
+    private static final java.util.concurrent.ScheduledExecutorService AUTO_FILL_POOL =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+    private static volatile java.util.concurrent.ScheduledFuture<?> autoFillTask;
+
+    /** 有令牌但缺 userId 时每 12 秒自动补全一次，补到即停；重复调用安全。 */
+    public static void scheduleUserIdAutoFill() {
+        if (autoFillTask != null && !autoFillTask.isDone() && !autoFillTask.isCancelled()) return;
+        try {
+            autoFillTask = AUTO_FILL_POOL.scheduleAtFixedRate(new Runnable() {
+                public void run() {
+                    try {
+                        JSONObject c = config();
+                        if (c.optString("authorization", "").isEmpty()) return;
+                        if (!c.optString("userId", "").isEmpty()) { cancelUserIdAutoFill(); return; }
+                        String got = resolveUserIdDirect();
+                        if (!got.isEmpty()) {
+                            log("[userId] 自动补全完成，停止轮询");
+                            cancelUserIdAutoFill();
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }, 6, 12, TimeUnit.SECONDS);
+            log("[userId] 自动补全轮询已启动（每 12s，成功即停）");
+        } catch (Throwable ignored) {}
+    }
+
+    /** userId 已就绪时停止轮询 */
+    public static void cancelUserIdAutoFill() {
+        java.util.concurrent.ScheduledFuture<?> t = autoFillTask;
+        autoFillTask = null;
+        if (t != null) t.cancel(false);
     }
 
     /** 独立通道拉取模型列表：直连上游 config/get，返回标准 JSON（含 ok/models/source）。 */
@@ -436,6 +517,7 @@ public final class Core {
             copyIfMissing(am, "server.mjs", new File(d, "server.mjs"));
             copyIfMissing(am, "app-label.mjs", new File(d, "app-label.mjs"));
             copyIfMissing(am, "config.example.json", new File(d, CONFIG));
+            syncUidToConfig(); // 确保 server.mjs 启动读到的 config.json 含 userId
 
             String lib = nativeLibDir();
             File node = new File(lib, "libnode.so");
@@ -448,6 +530,7 @@ public final class Core {
             Map<String, String> env = pb.environment();
             env.put("LD_LIBRARY_PATH", lib);
             env.put("PATH", lib + ":/system/bin:/system/xbin");
+            env.put("NODE_TLS_REJECT_UNAUTHORIZED", "0"); // 绕过证书链自签名错误，消除 Node fetch failed
             pb.redirectErrorStream(false);
             proc = pb.start();
             startedAt = System.currentTimeMillis();

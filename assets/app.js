@@ -148,7 +148,7 @@
     $('#statToken').className = st.configured && st.userIdConfigured ? 'ok' : 'bad';
     $('#statLogs').textContent = st.logCount || 0;
     $('#tokenStatus').innerHTML = st.configured
-      ? '✓ 令牌已配置' + (st.userIdConfigured ? ' · userId 已就绪' : ' · <span style="color:var(--warn)">userId 未配置，点下方按钮补全</span>') + (st.expiry ? '<br>到期 ' + esc(st.expiry) : '')
+      ? '✓ 令牌已配置' + (st.userIdConfigured ? ' · userId 已就绪（持久保存）' : ' · <span style="color:var(--warn)">userId 补全中，后台自动重试…</span>') + (st.expiry ? '<br>到期 ' + esc(st.expiry) : '')
       : '<span style="color:var(--bad)">✕ 尚未配置令牌</span>';
     if (st.uptime) {
       var sec = Math.floor(st.uptime / 1000);
@@ -287,22 +287,39 @@
     cfg.theme = theme;
     if (hasNative) N.saveConfig(JSON.stringify(cfg));
   });
-  $('#loginToken').addEventListener('click', function () {
-    if (hasNative) N.openTokenLogin(); else toast('预览模式不能打开登录页');
+  // 令牌配置弹窗：网页抓取 / 手动粘贴 二选一
+  $('#configToken').addEventListener('click', function () { openSheet('#tokenSheet', true); });
+  $('#choiceWeb').addEventListener('click', function () {
+    openSheet('#tokenSheet', false);
+    if (hasNative) N.openTokenLogin(); else toast('预览模式：真机上会打开云盘网页登录页');
   });
-  $('#resolveUid').addEventListener('click', function () {
-    if (!hasNative) { toast('预览模式不支持'); return; }
-    toast('正在从上游补全 userId…');
-    var id = N.resolveUserId();
-    if (id) { toast('userId 已补全 ✓', 'ok'); refreshStatus(); }
-    else toast('补全失败，请确认令牌有效且网络可访问', 'bad');
+  $('#choiceManual').addEventListener('click', function () {
+    $('#manualTokenBox').classList.add('show');
   });
   $('#writeToken').addEventListener('click', function () {
     var t = $('#tokenText').value.trim(); if (!t) { toast('请先粘贴令牌'); return; }
     if (!hasNative || N.writeToken(t)) {
-      toast('令牌已写入配置 ✓', 'ok'); $('#tokenText').value = ''; refreshStatus(); loadConfig();
+      toast('令牌已写入 ✓，userId 正在后台自动补全', 'ok');
+      $('#tokenText').value = ''; openSheet('#tokenSheet', false);
+      refreshStatus(); loadConfig(); pollUserId();
     } else toast('未识别到有效令牌', 'bad');
   });
+  // 手动补全兜底（隐藏入口，自动化失败时可用）
+  $('#resolveUid').addEventListener('click', function () {
+    if (!hasNative) { toast('预览模式不支持'); return; }
+    toast('正在从上游补全 userId…');
+    var id = N.resolveUserId();
+    if (id) { toast('userId 已补全并持久化 ✓', 'ok'); refreshStatus(); }
+    else toast('暂时补不全，后台会自动重试', 'bad');
+  });
+  // 前端轮询：自动化补全过程刷新状态显示
+  function pollUserId() {
+    var n = 0, t = setInterval(function () {
+      refreshStatus();
+      if (++n >= 12 || (N && JSON.parse(N.status() || '{}').userIdConfigured)) clearInterval(t);
+    }, 3000);
+  }
+  if (hasNative) pollUserId();
 
   $('#clearLogs').addEventListener('click', function () {
     if (hasNative) N.clearLogs();
@@ -407,7 +424,10 @@
   $('#modelBtn').addEventListener('click', showModelSheet);
   $('#reloadModels').addEventListener('click', function () { loadModels(true); });
   $$('[data-close]').forEach(function (b) {
-    b.addEventListener('click', function () { openSheet(b.dataset.close === 'session' ? '#sessionDrawer' : b.dataset.close === 'model' ? '#modelSheet' : '#editSheet', false); });
+    b.addEventListener('click', function () {
+      var m = { session: '#sessionDrawer', model: '#modelSheet', edit: '#editSheet', token: '#tokenSheet' };
+      openSheet(m[b.dataset.close] || '#editSheet', false);
+    });
   });
   function loadModels(force) {
     var list = $('#modelList');

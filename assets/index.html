@@ -123,10 +123,7 @@
         <div class="token-card">
           <div class="token-head"><svg><use href="#i-key"/></svg><strong>令牌管理</strong></div>
           <p id="tokenStatus">未读取</p>
-          <button id="loginToken" class="primary-btn" type="button"><svg><use href="#i-globe"/></svg>打开云盘网页登录抓令牌</button>
-          <button id="resolveUid" class="soft-btn wide" type="button"><svg><use href="#i-refresh"/></svg>补全 userId（独立通道）</button>
-          <textarea id="tokenText" class="setup-input" rows="2" spellcheck="false" placeholder="或粘贴 Basic xxx / 登录响应 JSON"></textarea>
-          <button id="writeToken" class="soft-btn wide" type="button"><svg><use href="#i-check"/></svg>写入配置</button>
+          <button id="configToken" class="primary-btn" type="button"><svg><use href="#i-key"/></svg>配置令牌</button>
         </div>
 
         <div class="group">
@@ -256,6 +253,30 @@
       <button id="editResend" class="primary-btn" type="button"><svg><use href="#i-send"/></svg>编辑并重发</button>
     </div>
     <p class="sheet-tip">「编辑并重发」会舍弃该消息之后的所有回复，用新内容重新提问</p>
+  </div>
+</div>
+
+<!-- 令牌配置弹窗：网页抓取 / 手动粘贴 二选一 -->
+<div id="tokenSheet" class="sheet" aria-hidden="true">
+  <div class="drawer-mask" data-close="token"></div>
+  <div class="sheet-panel">
+    <div class="drawer-head"><strong>配置令牌</strong><button class="icon-btn" data-close="token" type="button">✕</button></div>
+    <p class="sheet-tip">选择一种方式设置访问令牌，userId 会自动补全并持久保存</p>
+    <button id="choiceWeb" class="token-choice" type="button">
+      <span class="tc-ico"><svg><use href="#i-globe"/></svg></span>
+      <span class="tc-body"><strong>网页登录抓取</strong><small>打开中国移动云盘，登录后自动抓取令牌与 userId（推荐）</small></span>
+      <svg class="tc-arrow"><use href="#i-chevron"/></svg>
+    </button>
+    <button id="choiceManual" class="token-choice" type="button">
+      <span class="tc-ico"><svg><use href="#i-key"/></svg></span>
+      <span class="tc-body"><strong>手动粘贴</strong><small>粘贴 Basic 串或登录响应 JSON</small></span>
+      <svg class="tc-arrow"><use href="#i-chevron"/></svg>
+    </button>
+    <div id="manualTokenBox" class="manual-token-box">
+      <textarea id="tokenText" class="setup-input" rows="3" spellcheck="false" placeholder="粘贴 Basic xxx / 登录响应 JSON"></textarea>
+      <button id="writeToken" class="primary-btn" type="button"><svg><use href="#i-check"/></svg>写入配置</button>
+    </div>
+    <button id="resolveUid" class="soft-btn wide" type="button" style="display:none"><svg><use href="#i-refresh"/></svg>手动补全 userId</button>
   </div>
 </div>
 

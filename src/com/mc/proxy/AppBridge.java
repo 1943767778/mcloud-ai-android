@@ -112,6 +112,7 @@ public class AppBridge {
     @JavascriptInterface
     public boolean writeToken(String raw) {
         boolean ok = Core.writeToken(raw);
+        if (ok) Core.scheduleUserIdAutoFill();
         if (ok && Core.isRunning()) Core.restart();
         return ok;
     }

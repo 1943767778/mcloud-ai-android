@@ -103,10 +103,8 @@ public class TokenActivity extends Activity {
         @JavascriptInterface
         public void post(String json) {
             final boolean ok = Core.writeToken(json);
-            // 抓到令牌后：若仍缺 userId，用原生通道异步补全（不等 Node 的 fetch）
-            if (ok && Core.config().optString("userId", "").isEmpty()) {
-                new Thread(new Runnable() { public void run() { Core.resolveUserIdDirect(); } }).start();
-            }
+            // 抓到令牌后：启动 userId 自动补全轮询（成功即停，无需点按钮）
+            if (ok) Core.scheduleUserIdAutoFill();
             if (ok && Core.isRunning()) Core.restart();
             runOnUiThread(new Runnable() {
                 public void run() {

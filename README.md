@@ -15,7 +15,10 @@
 | **默认模型可切换** | 聊天页顶部模型变成可点击按钮 → 弹出模型列表 → 点选即写入默认模型。区分「可用 / 需开通」。 |
 | **会话列表与历史持久化** | 聊天页新增「对话」抽屉：新建 / 切换 / 重命名 / 删除；消息历史写入本地 `sessions.json`，杀进程、重启不丢。 |
 | **消息编辑 / 删除** | 每条消息带「复制 / 编辑 / 删除」。编辑提供**普通保存**与**编辑并重发**两种模式；重发会舍弃该消息之后的回复，用新内容重新提问。 |
-| **userId 缺失修复** | 抓取令牌时保留 `userDomainId` 并写入 `userId`（旧版丢弃了它，导致日志里 `userId ❌ 未配置`）。配置页新增「补全 userId（独立通道）」按钮，用 Java 直连 `user-njs` 换 userId，绕开 Node `fetch` 在 Android 上的失败。 |
+| **userId 缺失修复** | 抓取令牌时保留 `userDomainId` 并写入 `userId`（旧版丢弃了它，导致日志里 `userId ❌ 未配置`）。用 Java 直连 `user-njs` 换 userId，绕开 Node `fetch` 在 Android 上的失败。 |
+| **userId 持久化（本次）** | userId 独立存进 SharedPreferences，与 config.json 解耦。读配置、写配置、启动代理三处自动兜底恢复——重进 App、保存表单、改主题、恢复默认都不会再冲掉 userId，也不再需要手动补全。抓到令牌后后台每 12 秒自动重试补全，成功即停。 |
+| **令牌配置二选一弹窗（本次）** | 令牌管理改成「配置令牌」按钮 → 弹窗二选一：网页登录抓取（推荐）/ 手动粘贴，交互更清晰。 |
+| **Node fetch 证书报错修复（本次）** | 启动 Node 时设 `NODE_TLS_REJECT_UNAUTHORIZED=0`，消除日志里 `self-signed certificate in certificate chain` 的 `fetch failed`。 |
 | **app-label.mjs 缺失修复** | 补打包 `app-label.mjs`，消除日志里 `Cannot find module './app-label.mjs'` 报错。 |
 
 ## v2.1 自动更新
