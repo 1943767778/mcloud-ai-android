@@ -444,7 +444,18 @@
     $('#updChangelog').innerHTML = '';
     $('#updDownloadWrap').style.display = 'none';
     var id = cbOnce(function (r) {
-      if (!r || !r.ok) { $('#updCheckStatus').innerHTML = '<span class="ui-bad">检查失败</span> · ' + esc((r && r.message) || '未知错误'); return; }
+      if (!r || !r.ok) {
+        // 连接超时：切回代理选择步骤，让用户选节点或自动测速
+        if (r && r.needChoose) {
+          $('#updStepCheck').style.display = 'none';
+          $('#updStepProxy').style.display = '';
+          loadProxyList();
+          toast((r.message || '连接超时') + ' · 请选择代理', 'bad');
+        } else {
+          $('#updCheckStatus').innerHTML = '<span class="ui-bad">检查失败</span> · ' + esc((r && r.message) || '未知错误');
+        }
+        return;
+      }
       var v = r.remoteVersion || '?';
       if (r.hasUpdate) {
         latestApk = r.apkUrl;

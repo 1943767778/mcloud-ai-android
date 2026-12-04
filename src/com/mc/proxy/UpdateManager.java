@@ -40,14 +40,16 @@ public final class UpdateManager {
         {"gh-proxy.net", "https://gh-proxy.net/"},
         {"ghproxy.xyz",  "https://ghproxy.xyz/"},
         {"proxy.ghproxy.cn", "https://proxy.ghproxy.cn/"},
+        {"ghproxy.felicity.land", "https://ghproxy.felicity.land/"},
         {"直连 GitHub", ""},
     };
 
     private static final String REPO = "1943767778/mcloud-ai-android";
     private static final String RAW_VERSION =
         "https://raw.githubusercontent.com/" + REPO + "/main/version.json";
+    /** 测速探针：version.json 仅几百字节，测速流量极小；检查更新本就要拉它，一举两得。 */
     private static final String TEST_URL =
-        "https://raw.githubusercontent.com/" + REPO + "/main/README.md";
+        "https://raw.githubusercontent.com/" + REPO + "/main/version.json";
 
     private static final ExecutorService POOL = Executors.newCachedThreadPool();
     private static Context app;
@@ -56,14 +58,19 @@ public final class UpdateManager {
 
     private static final String PROXY_PREF = "mcloud_update_proxy";
     private static final String KEY_PROXY = "proxy_prefix";
+    private static final String KEY_FASTEST = "fastest_proxy";
+    private static final String KEY_PKG_CODE = "update_pkg_code";
+    private static final String APK_NAME = "MCloudAI-latest.apk";
 
     public static void init(Context c) {
         app = c.getApplicationContext();
         // 恢复用户手动选择的代理（默认用内置最优）
         try {
             android.content.SharedPreferences sp = app.getSharedPreferences(PROXY_PREF, Context.MODE_PRIVATE);
+            String fastest = sp.getString(KEY_FASTEST, null);
             String saved = sp.getString(KEY_PROXY, null);
-            if (saved != null) bestProxy = saved;
+            if (fastest != null && !fastest.isEmpty()) bestProxy = fastest;
+            else if (saved != null) bestProxy = saved;
         } catch (Exception ignored) {}
     }
 
@@ -86,7 +93,8 @@ public final class UpdateManager {
         } else {
             bestProxy = prefix;
             try {
-                app.getSharedPreferences(PROXY_PREF, Context.MODE_PRIVATE).edit().putString(KEY_PROXY, prefix).apply();
+                app.getSharedPreferences(PROXY_PREF, Context.MODE_PRIVATE).edit()
+                    .putString(KEY_PROXY, prefix).putString(KEY_FASTEST, prefix).apply();
             } catch (Exception ignored) {}
         }
     }
@@ -122,7 +130,8 @@ public final class UpdateManager {
     public static void setCustomProxy(String prefix) {
         bestProxy = prefix == null ? "" : prefix.trim();
         try {
-            app.getSharedPreferences(PROXY_PREF, Context.MODE_PRIVATE).edit().putString("custom_proxy", bestProxy).apply();
+            app.getSharedPreferences(PROXY_PREF, Context.MODE_PRIVATE).edit()
+                .putString("custom_proxy", bestProxy).putString(KEY_FASTEST, bestProxy).apply();
         } catch (Exception ignored) {}
     }
 
@@ -208,7 +217,12 @@ public final class UpdateManager {
         JSONArray sorted = new JSONArray();
         for (JSONObject o : items) sorted.put(o);
 
-        if (bestMs != Long.MAX_VALUE) { bestProxy = best; bestLatencyMs = bestMs; }
+        if (bestMs != Long.MAX_VALUE) {
+            bestProxy = best; bestLatencyMs = bestMs;
+            // 记住上次最快的连接，下次默认直接用它
+            try { app.getSharedPreferences(PROXY_PREF, Context.MODE_PRIVATE).edit().putString(KEY_FASTEST, best).apply(); }
+            catch (Exception ignored) {}
+        }
         JSONObject res = new JSONObject();
         try {
             res.put("best", best);
@@ -239,11 +253,17 @@ public final class UpdateManager {
             JSONObject v = new JSONObject(body);
             int remoteCode = v.optInt("versionCode", 0);
             int localCode = appVersionCode();
+            // 记录远端目标版本，供下载包打标与清理判断
+            try { app.getSharedPreferences(PROXY_PREF, Context.MODE_PRIVATE).edit().putInt(KEY_PKG_CODE, remoteCode).apply(); }
+            catch (Exception ignored) {}
+            // 已是最新：顺手清理目标版本<=当前的安装包（已用过/过期）
+            if (remoteCode <= localCode) cleanupObsoleteApks();
             JSONObject res = new JSONObject();
             res.put("ok", true);
             res.put("proxy", prefix);
             res.put("localVersion", appVersionName());
             res.put("remoteVersion", v.optString("versionName", ""));
+            res.put("remoteCode", remoteCode);
             res.put("hasUpdate", remoteCode > localCode);
             res.put("changelog", v.optString("changelog", ""));
             res.put("apkUrl", v.optString("apkUrl", ""));
@@ -257,28 +277,92 @@ public final class UpdateManager {
         }
     }
 
-    /** 遍历节点检查更新：先用最优，失败则依次尝试其它节点。 */
+    /** 检查更新：默认只用记忆的最快连接；仅当它超时/失败时才让前端弹窗让用户选代理。 */
     public static String checkUpdateAuto() {
-        String lastErr = "";
-        String best = bestProxy;
-        // 优先最优节点，然后其它节点，最后直连
-        List<String> tries = new ArrayList<String>();
-        tries.add(best);
-        for (String[] p : PROXIES) if (!tries.contains(p[1])) tries.add(p[1]);
-        for (String prefix : tries) {
-            String r = checkUpdate(prefix);
-            try {
-                JSONObject o = new JSONObject(r);
-                if (o.optBoolean("ok")) return r;
-                lastErr = o.optString("message", lastErr);
-            } catch (Exception ignored) {}
+        String r = checkUpdate(bestProxy);
+        try {
+            JSONObject o = new JSONObject(r);
+            if (o.optBoolean("ok")) return r;
+        } catch (Exception ignored) {}
+        // 本次连接失败：标记需要用户选择代理（自动测速或手动）
+        return "{\"ok\":false,\"needChoose\":true,\"message\":"
+            + JSONObject.quote("当前代理连接超时，请选择代理节点") + "}";
+    }
+
+    /** 记录下载包对应的目标版本码。 */
+    public static void markPackageCode(int code) {
+        try { app.getSharedPreferences(PROXY_PREF, Context.MODE_PRIVATE).edit().putInt(KEY_PKG_CODE, code).apply(); }
+        catch (Exception ignored) {}
+    }
+
+    /**
+     * 按版本号清理更新包：若包的目标版本 <= 当前安装版本，说明已用过或过期，删除。
+     * 保留目标版本 > 当前版本的包（尚未安装的更新）。
+     */
+    public static String cleanupObsoleteApks() {
+        int deleted = 0;
+        try {
+            File dir = app.getExternalFilesDir("update");
+            if (dir == null || !dir.exists()) return "{\"ok\":true,\"deleted\":0}";
+            int cur = appVersionCode();
+            int pkgCode = app.getSharedPreferences(PROXY_PREF, Context.MODE_PRIVATE).getInt(KEY_PKG_CODE, 0);
+            File[] files = dir.listFiles();
+            if (files != null) for (File f : files) {
+                String n = f.getName();
+                if (!n.endsWith(".apk")) continue;
+                // 包目标版本：优先从文件名 MCloudAI-vN.apk 解析，兜底用记录值
+                int target = pkgCode;
+                if (n.startsWith("MCloudAI-v")) {
+                    try { target = Integer.parseInt(n.substring(10, n.length() - 4)); }
+                    catch (Exception ignored) {}
+                }
+                if (target > 0 && target <= cur) { if (f.delete()) deleted++; }
+            }
+            if (deleted > 0) Core.log("[update] 清理过期更新包 " + deleted + " 个（当前 code " + cur + "）");
+        } catch (Exception e) { Core.log("[update] 清理更新包出错: " + e.getMessage()); }
+        return "{\"ok\":true,\"deleted\":" + deleted + "}";
+    }
+
+    /** 找到当前可安装的更新包（存在且目标版本 > 当前版本，或旧格式包）。 */
+    public static File latestInstallableApk() {
+        File dir = app.getExternalFilesDir("update");
+        if (dir == null || !dir.exists()) return null;
+        File[] files = dir.listFiles();
+        if (files == null) return null;
+        int cur = appVersionCode();
+        File best = null; int bestCode = -1;
+        for (File f : files) {
+            String n = f.getName();
+            if (!n.endsWith(".apk")) continue;
+            int code = -1;
+            if (n.startsWith("MCloudAI-v")) {
+                try { code = Integer.parseInt(n.substring(10, n.length() - 4)); } catch (Exception ignored) {}
+            }
+            if (code > cur && code > bestCode) { best = f; bestCode = code; }
         }
-        return "{\"ok\":false,\"message\":" + JSONObject.quote(lastErr.isEmpty() ? "所有节点均失败" : lastErr) + "}";
+        if (best != null) return best;
+        // 兜底：旧格式 MCloudAI-latest.apk
+        File old = new File(dir, APK_NAME);
+        return old.exists() ? old : null;
+    }
+
+    /** 当前已下载更新包的信息（是否存在、目标版本）。 */
+    public static String packageInfo() {
+        int cur = appVersionCode();
+        try {
+            File dir = app.getExternalFilesDir("update");
+            int pkgCode = app.getSharedPreferences(PROXY_PREF, Context.MODE_PRIVATE).getInt(KEY_PKG_CODE, 0);
+            File f = latestInstallableApk();
+            return "{\"exists\":" + (f != null) + ",\"pkgCode\":" + pkgCode
+                + ",\"curCode\":" + cur + ",\"obsolete\":" + (pkgCode > 0 && pkgCode <= cur)
+                + ",\"path\":" + JSONObject.quote(f == null ? "" : f.getAbsolutePath()) + "}";
+        } catch (Exception e) { return "{\"exists\":false,\"pkgCode\":0,\"curCode\":" + cur + ",\"obsolete\":false}"; }
     }
 
     /** 下载 APK 到 app 外部 files 目录，返回绝对路径。cb 通过回调报告进度。 */
     public static String downloadApk(String githubUrl, final String cb) {
         String url = proxyUrl(bestProxy, githubUrl);
+        cleanupObsoleteApks(); // 下载新包前先清理已用过/过期的包
         HttpURLConnection c = null;
         InputStream is = null;
         FileOutputStream os = null;
@@ -291,7 +375,10 @@ public final class UpdateManager {
             int status = c.getResponseCode();
             if (status < 200 || status >= 400) return "error: HTTP " + status;
             is = c.getInputStream();
-            File out = new File(app.getExternalFilesDir("update"), "MCloudAI-latest.apk");
+            int targetCode = app.getSharedPreferences(PROXY_PREF, Context.MODE_PRIVATE).getInt(KEY_PKG_CODE, 0);
+            String fileName = targetCode > 0 ? "MCloudAI-v" + targetCode + ".apk" : APK_NAME;
+            File out = new File(app.getExternalFilesDir("update"), fileName);
+            markPackageCode(targetCode);
             File parent = out.getParentFile();
             if (!parent.exists()) parent.mkdirs();
             os = new FileOutputStream(out);

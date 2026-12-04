@@ -41,6 +41,10 @@ public class AppBridge {
         web = w;
         Core.init(a);
         UpdateManager.init(a);
+        // 启动时静默清理已用过的更新包（当前已是最新 / 老版本包）
+        pool.execute(new Runnable() {
+            public void run() { UpdateManager.cleanupObsoleteApks(); }
+        });
         UpdateManager.setEmitter(new UpdateManager.Emitter() {
             public void emit(String cb, String payload) {
                 final String c = quote(cb), p = quote(payload);
@@ -216,6 +220,12 @@ public class AppBridge {
     }
 
     @JavascriptInterface
+    public String cleanupApks() { return UpdateManager.cleanupObsoleteApks(); }
+
+    @JavascriptInterface
+    public String packageInfo() { return UpdateManager.packageInfo(); }
+
+    @JavascriptInterface
     public void downloadUpdate(final String apkUrl, final String cb) {
         pool.execute(new Runnable() {
             public void run() {
@@ -234,8 +244,8 @@ public class AppBridge {
     @JavascriptInterface
     public boolean installApk() {
         try {
-            File f = new File(activity.getExternalFilesDir("update"), "MCloudAI-latest.apk");
-            if (!f.exists()) return false;
+            File f = UpdateManager.latestInstallableApk();
+            if (f == null || !f.exists()) return false;
             Uri uri = ApkFileProvider.uriFor(f);
             Intent intent = new Intent(Intent.ACTION_VIEW);
             intent.setDataAndType(uri, "application/vnd.android.package-archive");

@@ -1,7 +1,7 @@
 {
-  "versionCode": 6,
-  "versionName": "2.4.0",
-  "changelog": "v2.4.0 更新：\n- 版本号改为从安装包实时读取，显示与更新判断一致\n- 进入软件自动检查更新（静默，不写日志），发现新版本轻提示\n- 检查更新改为弹窗向导：代理选择→检查→下载→安装\n- 代理支持自动测速选择、内置节点、手动输入\n- 修复下载进度不更新（前端多次回调 + 原生进度回调双修复）\n- 下载完成弹窗询问是否安装\n- userId 轮询日志静默，仅出错时记录",
+  "versionCode": 7,
+  "versionName": "2.5.0",
+  "changelog": "v2.5.0 更新：\n- 测速改为拉取极小的 version.json，省流量\n- 记住上次最快连接，默认优先使用；仅当本次超时才弹窗选择代理\n- 新增代理 ghproxy.felicity.land\n- 按版本号自动清理已用过的更新包（当前最新版时删除旧包）\n- 安全：令牌仅走官方域名、不经过代理节点，日志不打印令牌",
   "apkUrl": "https://github.com/1943767778/mcloud-ai-android/releases/latest/download/MCloudAI.apk",
   "apkSize": 35423857,
   "publishedAt": "2026-12-04"

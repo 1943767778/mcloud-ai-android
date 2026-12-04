@@ -30,6 +30,7 @@
       { name: 'gh-proxy.com', prefix: 'https://gh-proxy.com/' },
       { name: 'ghproxy.cn', prefix: 'https://ghproxy.cn/' },
       { name: 'gh-proxy.net', prefix: 'https://gh-proxy.net/' },
+      { name: 'ghproxy.felicity.land', prefix: 'https://ghproxy.felicity.land/' },
       { name: '直连 GitHub', prefix: '' }
     ] }); },
     setProxy: function () {},
@@ -43,7 +44,7 @@
     resolveUserId: function () { if (!cfg.userId) cfg.userId = 'preview-user'; return cfg.userId || 'preview-user'; },
     openTokenLogin: function () { alert('预览模式：真机上会打开云盘网页登录页'); },
     fetchModelsDirect: function (id) { cb(id, { ok: true, models: DEMO_MODELS, userId: cfg.userId, source: 'upstream-direct' }); },
-    checkUpdate: function (id) { cb(id, { ok: true, proxy: 'https://gh-proxy.com/', localVersion: '2.2.0', remoteVersion: '2.3.0', hasUpdate: true, changelog: '1. 新增自动检查更新\n2. 支持 gh 代理自动测速选优\n3. 修复若干体验问题', apkUrl: 'https://github.com/1943767778/mcloud-ai-android/releases/download/v2.2.0/MCloudAI.apk', apkSize: 35651584, publishedAt: '2026-12-04' }); },
+    checkUpdate: function (id) { cb(id, { ok: true, proxy: 'https://gh-proxy.com/', localVersion: '2.2.0', remoteVersion: '2.3.0', remoteCode: 7, hasUpdate: true, changelog: '1. 新增自动检查更新\n2. 支持 gh 代理自动测速选优\n3. 修复若干体验问题', apkUrl: 'https://github.com/1943767778/mcloud-ai-android/releases/download/v2.2.0/MCloudAI.apk', apkSize: 35651584, publishedAt: '2026-12-04' }); },
     benchmarkProxies: function (id) { cb(id, { best: 'https://gh-proxy.com/', bestLatency: 320, nodes: [
       { name: 'gh-proxy.com', prefix: 'https://gh-proxy.com/', latency: 320, ok: true },
       { name: 'ghproxy.cn', prefix: 'https://ghproxy.cn/', latency: 760, ok: true },
@@ -106,6 +107,8 @@
     nodeVersion: function () { return 'v26.13.1'; },
     copy: function (t) { if (navigator.clipboard) navigator.clipboard.writeText(t); },
     cancel: function () {},
+    cleanupApks: function () { return JSON.stringify({ ok: true, deleted: 0 }); },
+    packageInfo: function () { return JSON.stringify({ exists: false, pkgCode: 0, curCode: 6, obsolete: false }); },
     request: function (method, path, body, id) {
       if (path === '/health') return cb(id, { type: 'result', status: 200, body: JSON.stringify({
         ok: true, service: 'mcloud-ai-proxy', version: 2, model: cfg.model, models: ['deepseek-v4.1-flash', 'qwen3.8-max']
