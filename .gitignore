@@ -1,0 +1,19 @@
+# 构建中间产物
+classes/
+dexout/
+dist/
+base.apk
+aligned.apk
+classes.dex
+classes.list
+*.idsig
+
+# 运行时自动生成
+debug.keystore
+
+# 参考文件
+server.mjs.ref
+
+# 系统
+.DS_Store
+Thumbs.db

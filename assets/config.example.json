@@ -1,0 +1,7 @@
+{
+  "authorization": "",
+  "port": 8787,
+  "host": "127.0.0.1",
+  "model": "huoshan_deepseek_v4_1_flash",
+  "adminToken": ""
+}

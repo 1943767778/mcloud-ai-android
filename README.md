@@ -1,0 +1,90 @@
+# 云犀网关（mcloud-ai-proxy Android 版）· v2.1
+
+把 [lzp665/mcloud-ai-proxy](https://github.com/lzp665/mcloud-ai-proxy) **整个代理服务**装进 APK：**不需要 Termux、不需要 root**，点一下按钮就在手机里跑起 `server.mjs`，所有原本要在终端敲的操作都变成可视化界面。
+
+- **APK**：`dist/MCloudAI.apk`（34 MB，debug 签名，仅 arm64-v8a）
+- **内置运行时**：Node.js 26.13.1 + 全部依赖库，随 APK 一起安装
+- **内置脚本**：`server.mjs`、`app-label.mjs`、`config.example.json` 原样打包
+- **UI**：控制台 / 终端 / 配置 / 日志 / 聊天 五个页面，深色浅色双主题
+
+## v2.1 新增与修复
+
+| 项目 | 说明 |
+| --- | --- |
+| **模型列表独立通道** | 模型列表改为**原生 HTTP 直连上游** `config/get` 拉取，不再依赖本地代理进程；代理没启动也能看模型、切模型。 |
+| **默认模型可切换** | 聊天页顶部模型变成可点击按钮 → 弹出模型列表 → 点选即写入默认模型。区分「可用 / 需开通」。 |
+| **会话列表与历史持久化** | 聊天页新增「对话」抽屉：新建 / 切换 / 重命名 / 删除；消息历史写入本地 `sessions.json`，杀进程、重启不丢。 |
+| **消息编辑 / 删除** | 每条消息带「复制 / 编辑 / 删除」。编辑提供**普通保存**与**编辑并重发**两种模式；重发会舍弃该消息之后的回复，用新内容重新提问。 |
+| **userId 缺失修复** | 抓取令牌时保留 `userDomainId` 并写入 `userId`（旧版丢弃了它，导致日志里 `userId ❌ 未配置`）。配置页新增「补全 userId（独立通道）」按钮，用 Java 直连 `user-njs` 换 userId，绕开 Node `fetch` 在 Android 上的失败。 |
+| **app-label.mjs 缺失修复** | 补打包 `app-label.mjs`，消除日志里 `Cannot find module './app-label.mjs'` 报错。 |
+
+## v2.1 自动更新
+
+配置页底部「自动更新」分组：
+
+1. **检查更新**：读取仓库根目录 `version.json`，与本地版本号比较，有新版本则显示更新说明并提供下载。
+2. **多代理 + 自动测速**：内置 6 个节点（gh-proxy.com / ghproxy.cn / gh-proxy.net / ghproxy.xyz / proxy.ghproxy.cn / 直连），并发测速后按延迟排序，自动选最优节点；检查更新时若最优节点失败会依次回退其它节点。
+3. **代理拼接**：节点前缀 + 完整 GitHub 链接，例如 `https://gh-proxy.com/https://raw.githubusercontent.com/1943767778/mcloud-ai-android/main/version.json`。
+4. **下载与安装**：走最优节点把 APK 下到 app 私有目录，通过内置 FileProvider 调起系统安装器。
+
+仓库地址：[https://github.com/1943767778/mcloud-ai-android](https://github.com/1943767778/mcloud-ai-android)
+
+发布新版本时，只需更新仓库根目录的 `version.json`（`versionCode` 递增、`apkUrl` 指向 Release 资产），并在 GitHub Release 上传同名 APK 即可。客户端下次检查更新会提示。
+
+## 它替你做了哪些终端操作
+
+| 原本在 Termux 里做 | 现在在 App 里 |
+| --- | --- |
+| `bash start.sh` 启动代理 | 控制台「启动代理」大按钮 |
+| `Ctrl+C` / 杀进程 | 「停止代理」「重启」按钮 |
+| 保持后台运行 | 「后台常驻」→ 前台服务 + 通知栏 |
+| `curl /health` 看状态 | 顶栏状态灯 +「健康检查」按钮 |
+| `curl /v1/models` 看模型 | 「模型列表」按钮（独立通道，无需启代理） |
+| 切换账号默认模型 | 聊天页顶部模型按钮 → 点选 |
+| 编辑 `config.json` | 配置页表单 + 原始 JSON 编辑 |
+| 粘贴 Basic 令牌 | 令牌页手动写入 / 网页登录自动抓 |
+| 盯终端输出 | 日志页实时滚动 + 预览 |
+| `node --version` / `ps` / `netstat` | 终端页可视化命令按钮 + 自定义命令输入 |
+
+## 核心实现
+
+1. **Node 运行时内嵌**：Termux 的 node aarch64 二进制及其依赖（icu / openssl / c-ares / sqlite / ffi / zlib / libc++）放进 `lib/arm64-v8a/`，Android 安装时解压为可执行文件。
+2. **原生进程管理**：`Core.java` 用 `ProcessBuilder` 启动 `libnode.so server.mjs`，工作目录为 app 的 `files/proxy`，`config.json` 与脚本同目录（与上游 `__dirname` 逻辑一致）。stdout/stderr 双线程捕获，保留最近 2000 行。
+3. **前台服务**：`ProxyService` 用 `NotificationChannel`（反射兼容 API 21）常驻，通知栏可直接停止。
+4. **令牌抓取**：`TokenActivity` 复用 TokenCatcher 的注入脚本，加载云盘网页版登录页，hook `JSON.parse` / `fetch` / `XHR` 抓到 token 后直接写回 `config.json`。
+5. **独立 HTTP 通道**：`Core.fetchModelsDirect()` / `resolveUserIdDirect()` 用 `HttpURLConnection` 直连上游（带上 Basic、x-yun-* 头），绕开「必须先启代理」和「Node fetch 在 Android 上失败」两个问题。
+6. **会话持久化**：`Core.sessionAction()` 读写 app 私有目录的 `sessions.json`，支持 list/new/open/save/rename/delete，原生层保证并发安全。
+7. **UI**：本地 WebView + HTML/CSS/JS，原生桥负责进程、配置、日志、shell、HTTP、模型、会话与流式对话。
+
+## 使用
+
+1. 安装 APK（debug 签名，需允许「未知来源」）。**仅支持 arm64-v8a**（2017 年后的绝大多数手机）。
+2. 打开 → 控制台 →「启动代理」。看到顶栏「运行中 · 已连接」即可。
+3. 配置令牌：点「打开云盘网页登录抓令牌」，登录一次即自动写回；或在配置页粘贴 `Basic …` 整串。
+4. 若 API Key / 端口等非默认，到「配置」页修改后重启代理。
+5. 想让代理在锁屏/切后台后继续跑，点「后台常驻」。
+
+客户端地址：`http://127.0.0.1:8787/v1`（端口可在配置里改）。
+
+## 构建
+
+```bash
+# 依赖：JDK、aapt、apksigner、zipalign、r8（tools/r8.jar 已内置）
+bash build.sh
+```
+
+脚本会编译 Java → D8 → aapt 打包（含 assets 与 `lib/arm64-v8a`）→ zipalign → apksigner 签名 → 校验。
+
+若要重新抓取 Node 运行时，包来自 Termux 清华镜像：`nodejs`、`libicu`、`openssl`、`libsqlite`、`c-ares`、`libffi`、`zlib`、`libc++` 的 aarch64 deb，解包后按 SONAME 重命名放入 `lib/arm64-v8a/`。
+
+## 预览 UI
+
+浏览器打开 `preview/index.html`，内置假桥可体验控制台、终端、配置、日志、聊天全部交互，无需真机。
+
+## 限制与说明
+
+- 仅 arm64-v8a；32 位 armv7 设备不支持（体积原因未打包第二套运行时）。
+- debug 签名，仅供个人自用。
+- 首次启动会把 `server.mjs` 和配置模板解压到 app 私有目录，不读外部存储。
+- `/setup` 仅允许回环地址访问；网页登录会顶掉 App 侧旧令牌属正常现象。
+- 本项目通过非公开接口访问上游，请自行评估账号风险。
