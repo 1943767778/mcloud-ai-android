@@ -32,6 +32,8 @@ public class AppBridge {
     private final WebView web;
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private volatile HttpURLConnection active;
+    private volatile InputStream activeIn;
+    private volatile String activeCb;
     private volatile int generation = 0;
 
     public AppBridge(Activity a, WebView w) {
@@ -298,9 +300,11 @@ public class AppBridge {
     @JavascriptInterface
     public void chat(final String payload, final String cb) {
         final int gen = ++generation;
+        activeCb = cb;
         pool.execute(new Runnable() {
             public void run() {
                 HttpURLConnection c = null;
+                InputStream is = null;
                 try {
                     JSONObject cfg = Core.config();
                     String base = "http://" + cfg.optString("host", "127.0.0.1") + ":" + cfg.optInt("port", 8787);
@@ -318,7 +322,8 @@ public class AppBridge {
                     os.write(payload.getBytes("UTF-8"));
                     os.close();
                     int status = c.getResponseCode();
-                    InputStream is = status >= 400 ? c.getErrorStream() : c.getInputStream();
+                    is = status >= 400 ? c.getErrorStream() : c.getInputStream();
+                    activeIn = is;
                     if (status >= 400) {
                         emit(cb, obj("type", "error", "message", "HTTP " + status + " · " + readAll(is)));
                         return;
@@ -329,14 +334,22 @@ public class AppBridge {
                         if (gen != generation) break;
                         if (line.startsWith("data:")) {
                             String data = line.substring(5).trim();
-                            if (!data.isEmpty() && !"[DONE]".equals(data)) emit(cb, obj("type", "data", "data", data));
+                            if ("[DONE]".equals(data)) {
+                                // 收到结束帧：立即回 done 并跳出，不再阻塞等待连接关闭
+                                if (gen == generation) emit(cb, obj("type", "done"));
+                                break;
+                            }
+                            if (!data.isEmpty()) emit(cb, obj("type", "data", "data", data));
                         }
                     }
-                    try { br.close(); } catch (Exception ignored) {}
                     if (gen == generation) emit(cb, obj("type", "done"));
                 } catch (Exception e) {
                     if (gen == generation) emit(cb, obj("type", "error", "message", String.valueOf(e.getMessage())));
-                } finally { if (c != null) c.disconnect(); active = null; }
+                } finally {
+                    if (gen == generation) { active = null; activeIn = null; activeCb = null; }
+                    if (is != null) { try { is.close(); } catch (Exception ignored) {} }
+                    if (c != null) c.disconnect();
+                }
             }
         });
     }
@@ -344,8 +357,87 @@ public class AppBridge {
     @JavascriptInterface
     public void cancel() {
         generation++;
+        // 立即通知前端结束（前端收到 cancelled 会立刻收尾，不等读取线程）
+        String cb = activeCb;
+        if (cb != null) emit(cb, obj("type", "cancelled"));
+        // 强制关闭输入流，打断阻塞中的 readLine()
+        InputStream in = activeIn;
+        if (in != null) { try { in.close(); } catch (Exception ignored) {} }
         HttpURLConnection c = active;
         if (c != null) { try { c.disconnect(); } catch (Exception ignored) {} }
+        active = null; activeIn = null; activeCb = null;
+    }
+
+    /* ---------- 账户与连通性测试（异步） ---------- */
+
+    @JavascriptInterface
+    public void accountInfo(final String cb) {
+        pool.execute(new Runnable() {
+            public void run() { emitRaw(cb, Core.accountInfo()); }
+        });
+    }
+
+    @JavascriptInterface
+    public void testModel(final String cb) {
+        pool.execute(new Runnable() {
+            public void run() { emitRaw(cb, Core.testModel()); }
+        });
+    }
+
+    /* ---------- 用量统计 ---------- */
+
+    private static final String USAGE_PREF = "mcloud_usage";
+
+    @JavascriptInterface
+    public void recordUsage(int prompt, int completion, String model) {
+        try {
+            java.util.Date now = new java.util.Date();
+            String day = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(now);
+            android.content.SharedPreferences sp = activity.getSharedPreferences(USAGE_PREF, Context.MODE_PRIVATE);
+            android.content.SharedPreferences.Editor e = sp.edit();
+            // 今日累计
+            String today = sp.getString("day", "");
+            int tp = sp.getInt("today_prompt", 0), tc = sp.getInt("today_completion", 0), tr = sp.getInt("today_req", 0);
+            if (!day.equals(today)) { tp = 0; tc = 0; tr = 0; e.putString("day", day); }
+            e.putInt("today_prompt", tp + prompt);
+            e.putInt("today_completion", tc + completion);
+            e.putInt("today_req", tr + 1);
+            // 累计
+            e.putInt("all_prompt", sp.getInt("all_prompt", 0) + prompt);
+            e.putInt("all_completion", sp.getInt("all_completion", 0) + completion);
+            e.putInt("all_req", sp.getInt("all_req", 0) + 1);
+            // 按模型
+            JSONObject byModel = new JSONObject();
+            try { byModel = new JSONObject(sp.getString("by_model", "{}")); } catch (Exception ignored) {}
+            int m = byModel.optInt(model, 0) + prompt + completion;
+            byModel.put(model, m);
+            e.putString("by_model", byModel.toString());
+            e.apply();
+        } catch (Exception ignored) {}
+    }
+
+    @JavascriptInterface
+    public String getUsage() {
+        JSONObject o = new JSONObject();
+        try {
+            android.content.SharedPreferences sp = activity.getSharedPreferences(USAGE_PREF, Context.MODE_PRIVATE);
+            String day = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(new java.util.Date());
+            boolean fresh = !day.equals(sp.getString("day", ""));
+            o.put("day", day);
+            o.put("todayPrompt", fresh ? 0 : sp.getInt("today_prompt", 0));
+            o.put("todayCompletion", fresh ? 0 : sp.getInt("today_completion", 0));
+            o.put("todayReq", fresh ? 0 : sp.getInt("today_req", 0));
+            o.put("allPrompt", sp.getInt("all_prompt", 0));
+            o.put("allCompletion", sp.getInt("all_completion", 0));
+            o.put("allReq", sp.getInt("all_req", 0));
+            o.put("byModel", new JSONObject(sp.getString("by_model", "{}")));
+        } catch (Exception ignored) {}
+        return o.toString();
+    }
+
+    @JavascriptInterface
+    public void clearUsage() {
+        activity.getSharedPreferences(USAGE_PREF, Context.MODE_PRIVATE).edit().clear().apply();
     }
 
     /* ---------- 回调 ---------- */

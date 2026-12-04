@@ -64,7 +64,7 @@
         var id = 'c' + (++seq);
         pending[id] = function (r) {
           if (r.type === 'data') onToken(r.data);
-          else if (r.type === 'done') { delete pending[id]; resolve(); }
+          else if (r.type === 'done' || r.type === 'cancelled') { delete pending[id]; resolve(); }
           else if (r.type === 'error') { delete pending[id]; reject(new Error(r.message)); }
         };
         N.chat(payload, id);
@@ -99,6 +99,7 @@
   function showPage(name) {
     $$('.page').forEach(function (p) { p.classList.toggle('is-active', p.id === 'page-' + name); });
     $$('.tab').forEach(function (t) { t.classList.toggle('is-active', t.dataset.page === name); });
+    if (name === 'usage') loadUsage();
   }
   $$('.tab').forEach(function (t) { t.addEventListener('click', function () { showPage(t.dataset.page); }); });
   $$('[data-goto]').forEach(function (b) { b.addEventListener('click', function () { showPage(b.dataset.goto); }); });
@@ -652,6 +653,7 @@
     var d = c.delta || c.message || {};
     return { content: typeof d.content === 'string' ? d.content : '', reasoning: typeof d.reasoning_content === 'string' ? d.reasoning_content : '' };
   }
+  var finishRef = null; // 当前流的收尾闭包，供「停止」按钮立即调用
   function send(text) {
     text = (text || $('#input').value).trim(); if (!text || streaming) return;
     history.push({ role: 'user', content: text }); addMsg('user', text);
@@ -663,29 +665,130 @@
     streaming = true;
     $('#sendBtn').classList.add('stop');
     $('#sendBtn').innerHTML = '<svg><use href="#i-stop"/></svg>';
-    var content = '', reasoning = '';
+    var content = '', reasoning = '', usage = null, settled = false;
+    function resetBtn() { streaming = false; finishRef = null; $('#sendBtn').className = 'send-btn'; resetSendBtnIcon(); }
+    function finish(cancelled) {
+      if (settled) return; settled = true;
+      if (typing.parentNode) typing.parentNode.removeChild(typing);
+      upd(node, content || (cancelled ? '（已停止）' : '（无内容）'), reasoning, false);
+      if (content) history.push({ role: 'assistant', content: content });
+      else if (history.length && history[history.length - 1].role === 'user') history.pop();
+      resetBtn();
+      if (cancelled) toast('已停止生成', 'ok');
+      if (usage && hasNative) N.recordUsage(usage.prompt_tokens || 0, usage.completion_tokens || 0, cfg.model || '');
+      persistSession();
+    }
+    finishRef = function () { finish(true); };
     var payload = JSON.stringify({ model: cfg.model || undefined, messages: history.slice(), stream: true, reasoning_effort: 'medium' });
     streamChat(payload, function (raw) {
+      if (settled) return; // 已停止：忽略关闭流后残留的 data 帧
       if (typing.parentNode) typing.parentNode.removeChild(typing);
+      var u = chunkUsage(raw); if (u) { usage = u; return; }
       var c = chunk(raw); if (!c) return;
       content += c.content; reasoning += c.reasoning; upd(node, content, reasoning, true);
-    }).then(function () {
-      if (typing.parentNode) typing.parentNode.removeChild(typing);
-      upd(node, content || '（无内容）', reasoning, false);
-      history.push({ role: 'assistant', content: content });
-      streaming = false; $('#sendBtn').className = 'send-btn';
-      persistSession();
-    }).catch(function (e) {
+    }).then(function () { finish(false); }).catch(function (e) {
+      if (settled) return; settled = true;
       if (typing.parentNode) typing.parentNode.removeChild(typing);
       upd(node, content || ('⚠ ' + e.message), reasoning, false);
       node.querySelector('.bubble').classList.add('error-card');
       if (history.length && history[history.length - 1].role === 'user') history.pop();
-      streaming = false; $('#sendBtn').className = 'send-btn'; toast(e.message, 'bad');
-      persistSession();
+      resetBtn(); toast(e.message, 'bad'); persistSession();
     });
   }
-  $('#sendBtn').addEventListener('click', function () { if (streaming) { if (hasNative) N.cancel(); } else send(); });
+  function resetSendBtnIcon() { $('#sendBtn').innerHTML = '<svg><use href="#i-send"/></svg>'; }
+  function chunkUsage(raw) {
+    var j; try { j = JSON.parse(raw); } catch (e) { return null; }
+    var u = j.usage; if (!u || !u.total_tokens) return null;
+    return u;
+  }
+  $('#sendBtn').addEventListener('click', function () {
+    if (streaming) { if (finishRef) finishRef(); if (hasNative) N.cancel(); }
+    else send();
+  });
   $('#input').addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+
+  /* ---------- 用量与检测 ---------- */
+  function fmtTok(n) { n = n || 0; return n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n); }
+  function loadUsage() {
+    var box = $('#usageByModel');
+    if (!hasNative || typeof N.getUsage !== 'function') {
+      $('#uTodayReq').textContent = '12'; $('#uTodayTok').textContent = '8.4k';
+      $('#uAllReq').textContent = '36'; $('#uAllTok').textContent = '24.1k';
+      if (box) box.innerHTML = '<div class="usage-model-row"><span>DeepSeek-V4.1-Flash</span><strong>18.2k tok</strong></div>'
+        + '<div class="usage-model-row"><span>qwen3.8-Max</span><strong>5.9k tok</strong></div>';
+      return;
+    }
+    var u; try { u = JSON.parse(N.getUsage()); } catch (e) { return; }
+    $('#uTodayReq').textContent = u.todayReq || 0;
+    $('#uTodayTok').textContent = fmtTok((u.todayPrompt || 0) + (u.todayCompletion || 0));
+    $('#uAllReq').textContent = u.allReq || 0;
+    $('#uAllTok').textContent = fmtTok((u.allPrompt || 0) + (u.allCompletion || 0));
+    var bm = u.byModel || {}, keys = Object.keys(bm).sort(function (a, b) { return bm[b] - bm[a]; });
+    box.innerHTML = keys.length
+      ? keys.map(function (k) { return '<div class="usage-model-row"><span>' + esc(k) + '</span><strong>' + fmtTok(bm[k]) + ' tok</strong></div>'; }).join('')
+      : '<div class="empty-hint">暂无用量记录</div>';
+  }
+  function showResult(id, html) { var el = $(id); el.innerHTML = html; el.className = 'update-info show'; }
+
+  $('#testModel').addEventListener('click', function () {
+    if (!hasNative || typeof N.testModel !== 'function') {
+      showResult('#testResult', '<div class="ui-title"><span class="ui-ok">✓ 连通正常（预览模拟）</span></div><div class="ui-changelog">我是一个人工智能助手，可以帮你解答问题、处理文本和编写代码。</div><div class="ui-meta">响应约 620 ms</div>');
+      return;
+    }
+    var btn = $('#testModel'); btn.disabled = true;
+    showResult('#testResult', '<div class="ui-meta">正在发送测试消息「用一句话介绍你自己」…</div>');
+    var id = cbOnce(function (r) {
+      btn.disabled = false;
+      if (r && r.ok) {
+        showResult('#testResult', '<div class="ui-title"><span class="ui-ok">✓ 连通正常</span> <span class="ui-meta">· ' + esc(r.latencyMs || 0) + ' ms</span></div>'
+          + '<div class="ui-changelog">' + esc(r.reply || '') + '</div>');
+        toast('模型连通正常', 'ok');
+      } else {
+        showResult('#testResult', '<div class="ui-title"><span class="ui-bad">✕ 测试失败</span></div><div class="ui-changelog">' + esc((r && r.message) || '未知错误') + '</div>');
+        toast('模型测试失败', 'bad');
+      }
+    });
+    N.testModel(id);
+  });
+
+  $('#queryAccount').addEventListener('click', function () {
+    if (!hasNative || typeof N.accountInfo !== 'function') {
+      showResult('#accountResult', '<div class="ui-title">账户信息（预览模拟）</div><div class="ui-changelog">当前账号：138****0000<br>余额字段：上游未提供对外余额接口</div>');
+      return;
+    }
+    var btn = $('#queryAccount'); btn.disabled = true;
+    showResult('#accountResult', '<div class="ui-meta">正在读取上游账户信息…</div>');
+    var id = cbOnce(function (r) {
+      btn.disabled = false;
+      if (!r || !r.ok) { showResult('#accountResult', '<div class="ui-title"><span class="ui-bad">查询失败</span></div><div class="ui-changelog">' + esc((r && r.message) || '未知错误') + '</div>'); return; }
+      var d = r.data || {}, rows = [];
+      // 只展示真实存在的字段，不虚构余额
+      var candidates = ['balance', 'credit', 'point', 'points', 'score', 'quota', 'remain', 'remainQuota', 'availableBalance', 'coins', 'integral', 'amount'];
+      candidates.forEach(function (k) { if (d[k] !== undefined && d[k] !== null) rows.push([k, d[k]]); });
+      // 兜底：扫描嵌套一层对象里可能的余额字段
+      Object.keys(d).forEach(function (k) {
+        var v = d[k];
+        if (v && typeof v === 'object') candidates.forEach(function (ck) {
+          if (v[ck] !== undefined && v[ck] !== null) rows.push([k + '.' + ck, v[ck]]);
+        });
+      });
+      var html = '<div class="ui-title">账户信息</div>';
+      if (rows.length) {
+        rows.slice(0, 12).forEach(function (p) { html += '<div class="ui-changelog">' + esc(p[0]) + '：<strong>' + esc(String(p[1])) + '</strong></div>'; });
+      } else {
+        html += '<div class="ui-changelog">上游账户接口未返回余额 / 积分类字段。该服务的模型当前均为免费额度，用量可在下方统计查看。</div>';
+        var basic = ['username', 'userDomainId', 'userId', 'mobile', 'account', 'nickname'];
+        basic.forEach(function (k) { if (d[k] !== undefined && d[k] !== null) html += '<div class="ui-meta">' + esc(k) + '：' + esc(String(d[k])) + '</div>'; });
+      }
+      showResult('#accountResult', html);
+    });
+    N.accountInfo(id);
+  });
+
+  $('#clearUsage').addEventListener('click', function () {
+    if (!hasNative || typeof N.clearUsage !== 'function') { toast('预览模式无需清空', 'ok'); loadUsage(); return; }
+    N.clearUsage(); loadUsage(); toast('统计已清空', 'ok');
+  });
 
   /* ---------- 启动 ---------- */
   loadConfig();

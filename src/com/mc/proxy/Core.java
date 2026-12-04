@@ -363,6 +363,88 @@ public final class Core {
         }
     }
 
+    /** 账户信息（含可能的余额/积分字段）：直连 user/getUser，返回原始响应供前端解析。 */
+    public static String accountInfo() {
+        JSONObject c = config();
+        if (c.optString("authorization", "").isEmpty())
+            return "{\"ok\":false,\"message\":\"尚未配置令牌\"}";
+        try {
+            String body = postJson("https://user-njs.yun.139.com/user/getUser", c, null, false, "{}");
+            JSONObject j = new JSONObject(body);
+            JSONObject res = new JSONObject();
+            res.put("ok", true);
+            res.put("data", j.opt("data") != null ? j.opt("data") : new JSONObject());
+            res.put("raw", body);
+            return res.toString();
+        } catch (Exception e) {
+            return "{\"ok\":false,\"message\":" + JSONObject.quote(String.valueOf(e.getMessage())) + "}";
+        }
+    }
+
+    /** 模型连通性测试：经本地代理发一句「用一句话介绍你自己」，非流式等正文回复。 */
+    public static String testModel() {
+        JSONObject c = config();
+        String base = "http://" + c.optString("host", "127.0.0.1") + ":" + c.optInt("port", 8787);
+        if (!isRunning()) return "{\"ok\":false,\"message\":\"代理未启动，请先启动代理\"}";
+        long t0 = System.currentTimeMillis();
+        try {
+            HttpURLConnection conn = (HttpURLConnection) new URL(base + "/v1/chat/completions").openConnection();
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(40000);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            String key = c.optString("apiKey", "");
+            if (!key.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + key);
+            JSONObject req = new JSONObject();
+            req.put("model", c.optString("model", ""));
+            req.put("stream", false);
+            JSONArray msgs = new JSONArray();
+            JSONObject m = new JSONObject();
+            m.put("role", "user");
+            m.put("content", "用一句话介绍你自己");
+            msgs.put(m);
+            req.put("messages", msgs);
+            OutputStream os = conn.getOutputStream();
+            os.write(req.toString().getBytes("UTF-8"));
+            os.close();
+            int status = conn.getResponseCode();
+            InputStream is = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String body = streamToString(is);
+            conn.disconnect();
+            long ms = System.currentTimeMillis() - t0;
+            JSONObject res = new JSONObject();
+            res.put("latencyMs", ms);
+            res.put("status", status);
+            if (status >= 400) {
+                res.put("ok", false);
+                res.put("message", "HTTP " + status + " · " + body.substring(0, Math.min(160, body.length())));
+                return res.toString();
+            }
+            JSONObject j = new JSONObject(body);
+            JSONArray ch = j.optJSONArray("choices");
+            String text = "";
+            if (ch != null && ch.length() > 0) {
+                JSONObject msg = ch.getJSONObject(0).optJSONObject("message");
+                if (msg != null) {
+                    text = msg.optString("content", "");
+                    if (text.isEmpty()) {
+                        Object rc = msg.opt("reasoning_content");
+                        if (rc != null) text = String.valueOf(rc);
+                    }
+                }
+            }
+            text = text.trim();
+            res.put("ok", !text.isEmpty());
+            res.put("reply", text.substring(0, Math.min(500, text.length())));
+            res.put("message", text.isEmpty() ? "收到响应但未提取到正文" : "连通正常");
+            return res.toString();
+        } catch (Exception e) {
+            return "{\"ok\":false,\"latencyMs\":" + (System.currentTimeMillis() - t0)
+                + ",\"message\":" + JSONObject.quote(String.valueOf(e.getMessage())) + "}";
+        }
+    }
+
     /* ---------------- 会话持久化 ---------------- */
 
     private static File sessionsFile() {

@@ -1,8 +1,8 @@
 {
-  "versionCode": 4,
-  "versionName": "2.2.0",
-  "changelog": "v2.2.0 修复：\n- userId 独立持久化，重进软件不再丢失、无需手动补全\n- 抓到令牌后后台自动补全 userId，成功即停\n- 令牌配置改为网页抓取/手动粘贴二选一弹窗\n- 修复 Node fetch 自签名证书报错\n（v2.1 已有：模型独立通道、会话持久化、消息编辑删除、自动更新多代理测速）",
+  "versionCode": 5,
+  "versionName": "2.3.0",
+  "changelog": "v2.3.0 新增：\n- 修复聊天中断按钮：点停止立即结束，不再等回复生成完\n- 修复 AI 回复完后消息仍不结束的问题（识别流结束帧）\n- 新增「用量」页：连通性测试、账户/余额查询、本地用量统计",
   "apkUrl": "https://github.com/1943767778/mcloud-ai-android/releases/latest/download/MCloudAI.apk",
-  "apkSize": 35415665,
+  "apkSize": 35419761,
   "publishedAt": "2026-12-04"
 }

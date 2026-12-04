@@ -174,6 +174,39 @@
       </div>
     </section>
 
+    <section id="page-usage" class="page">
+      <div class="scroll">
+        <div class="page-head"><h2>用量与检测</h2><p>账户余额、用量统计与模型连通性测试</p></div>
+
+        <div class="group">
+          <div class="group-title"><svg><use href="#i-bolt"/></svg>模型连通性测试</div>
+          <p class="usage-tip">向当前模型发送「用一句话介绍你自己」，收到正文回复即为连通正常。</p>
+          <button id="testModel" class="primary-btn" type="button"><svg><use href="#i-play"/></svg>开始测试</button>
+          <div id="testResult" class="update-info"></div>
+        </div>
+
+        <div class="group">
+          <div class="group-title"><svg><use href="#i-key"/></svg>账户与余额</div>
+          <p class="usage-tip">从上游账户信息中读取余额 / 积分字段（若上游未提供则如实说明）。</p>
+          <button id="queryAccount" class="soft-btn" type="button"><svg><use href="#i-refresh"/></svg>查询账户信息</button>
+          <div id="accountResult" class="update-info"></div>
+        </div>
+
+        <div class="group">
+          <div class="group-title"><svg><use href="#i-file"/></svg>用量统计</div>
+          <div class="stat-grid">
+            <div class="stat"><span>今日请求</span><strong id="uTodayReq">0</strong></div>
+            <div class="stat"><span>今日 Token</span><strong id="uTodayTok">0</strong></div>
+            <div class="stat"><span>累计请求</span><strong id="uAllReq">0</strong></div>
+            <div class="stat"><span>累计 Token</span><strong id="uAllTok">0</strong></div>
+          </div>
+          <div id="usageByModel" class="usage-model-list"></div>
+          <p class="disclaimer">统计基于本机记录的上游 usage，仅统计本设备产生的请求。切换日期自动重置"今日"数据。</p>
+          <button id="clearUsage" class="soft-btn" type="button"><svg><use href="#i-trash"/></svg>清空统计</button>
+        </div>
+      </div>
+    </section>
+
     <section id="page-logs" class="page">
       <div class="page-head"><h2>运行日志</h2><p>Node 代理的标准输出与错误</p></div>
       <div class="log-meta">
@@ -218,6 +251,7 @@
     <button class="tab" data-page="terminal" type="button"><svg><use href="#i-term"/></svg><span>终端</span></button>
     <button class="tab" data-page="config" type="button"><svg><use href="#i-slider"/></svg><span>配置</span></button>
     <button class="tab" data-page="logs" type="button"><svg><use href="#i-file"/></svg><span>日志</span></button>
+    <button class="tab" data-page="usage" type="button"><svg><use href="#i-bolt"/></svg><span>用量</span></button>
     <button class="tab" data-page="chat" type="button"><svg><use href="#i-chat"/></svg><span>聊天</span></button>
   </nav>
 </div>

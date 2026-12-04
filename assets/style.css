@@ -306,3 +306,13 @@ body[data-theme="light"] .switch i { background:#fff; transform:translateX(18px)
 .token-choice .tc-arrow { width:15px; height:15px; color:var(--text-3); flex:none; }
 .manual-token-box { display:none; flex-direction:column; gap:10px; padding-top:4px; }
 .manual-token-box.show { display:flex; }
+
+/* ===== 用量与检测页 ===== */
+.usage-tip { font-size:11.5px; color:var(--text-2); line-height:1.6; margin:0 0 11px; }
+.usage-model-list { margin-top:10px; display:flex; flex-direction:column; gap:7px; }
+.usage-model-row { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 11px; border-radius:11px; background:var(--bg); border:1px solid var(--line); font-size:11.5px; }
+.usage-model-row span { color:var(--text-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.usage-model-row strong { color:var(--text); flex:none; }
+.update-info .ui-ok { color:var(--ok); font-weight:700; }
+.update-info .ui-bad { color:var(--bad); font-weight:700; }
+.update-info .ui-meta { color:var(--text-3); font-size:11px; }
