@@ -290,7 +290,8 @@ public class AppBridge {
                     c = (HttpURLConnection) new URL(base + path).openConnection();
                     c.setRequestMethod(method);
                     c.setConnectTimeout(8000);
-                    c.setReadTimeout(30000);
+                    // 深度诊断(/health?deep=1)含真实对话，放宽到 60s；普通请求无影响
+                    c.setReadTimeout(path.indexOf("deep=1") >= 0 ? 60000 : 30000);
                     c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                     String key = cfg.optString("apiKey", "");
                     if (!key.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + key);

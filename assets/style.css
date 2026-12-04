@@ -399,3 +399,26 @@ body[data-theme="light"] .switch i { background:#fff; transform:translateX(18px)
 .gm-del { background:transparent; border:0; color:var(--bad); cursor:pointer; font-size:13px; }
 .grp-add-row { display:flex; gap:6px; }
 .grp-add-row input { flex:1; font-size:11px; }
+
+/* ===== v2.8 模型通道 / 模型分组 / 自定义 API ===== */
+.channel-list { display:flex; flex-direction:column; gap:7px; margin-bottom:10px; }
+.chan-card { display:flex; align-items:center; gaps:8px; flex-wrap:wrap; background:var(--surface); border:1px solid var(--line); border-radius:11px; padding:10px 12px; cursor:pointer; text-align:left; color:var(--text); }
+.chan-card.selected { border-color:var(--accent-2); box-shadow:0 0 0 1px var(--accent-2) inset; }
+.chan-card .cc-name { font-weight:700; font-size:13px; flex:1; min-width:90px; }
+.chan-card .cc-badge { font-size:10px; color:var(--accent-2); background:rgba(0,0,0,.15); border-radius:6px; padding:2px 6px; }
+.chan-card .cc-sub { flex-basis:100%; font-size:10px; color:var(--text-3); margin-top:3px; word-break:break-all; }
+.chan-edit-actions { display:flex; gap:8px; margin:8px 0; }
+.chan-edit-actions button { flex:1; }
+.ui-title { font-weight:700; font-size:13px; margin:2px 0 8px; }
+.ui-ok { color:#16a34a; }
+.ui-bad { color:#dc2626; }
+.ui-meta { color:var(--text-3); font-size:11px; font-weight:400; }
+.model-search { width:100%; margin:0 0 10px; padding:9px 11px; background:var(--bg); border:1px solid var(--line); border-radius:9px; color:var(--text); font-size:12px; }
+.model-group { margin-bottom:12px; }
+.mg-title { font-size:11px; font-weight:700; color:var(--accent-2); text-transform:uppercase; letter-spacing:.5px; padding:5px 8px; background:rgba(0,0,0,.12); border-radius:7px; margin-bottom:5px; }
+.custom-api-list { display:flex; flex-direction:column; gap:8px; }
+.api-card { background:var(--surface); border:1px solid var(--line); border-radius:11px; padding:10px 12px; }
+.api-card-head strong { font-size:13px; }
+.api-card-actions { display:flex; gap:6px; margin-top:8px; }
+.api-card-actions .mini-btn { flex:1; }
+.custom-api-editor { background:var(--surface); border:1px dashed var(--accent-2); border-radius:11px; padding:12px; margin-top:10px; }

@@ -155,8 +155,7 @@
     b.addEventListener('click', function () {
       var a = b.dataset.act;
       if (a === 'health') {
-        api('GET', '/health', '').then(function (r) { toast('健康检查通过 · ' + (r.data.model || 'ok'), 'ok'); })
-          .catch(function (e) { toast(e.message, 'bad'); });
+        runDiagnosis();
       } else if (a === 'models') { showModelSheet(); }
       else if (a === 'token') { showPage('config'); }
       else if (a === 'update') { openUpdateSheet(); }
@@ -202,6 +201,9 @@
     $('#cfgUpstreamBase').value = cfg.upstreamBase || '';
     $('#cfgUpstreamKey').value = cfg.upstreamKey || '';
     $('#cfgUpstreamModel').value = cfg.upstreamModel || '';
+    // 记录当前启用的自定义通道 key，用于回显选中态
+    if (ch === 'custom' && cfg.upstreamBase) activeChannelKey = findChannelKeyByBase(cfg.upstreamBase);
+    if (typeof renderChannels === 'function') renderChannels();
     $('#rawCfg').value = JSON.stringify(cfg, null, 2);
     theme = cfg.theme || 'dark';
     document.body.dataset.theme = theme;
@@ -486,6 +488,7 @@
     loadModels(false);
   }
   $('#reloadModels').addEventListener('click', function () { loadModels(true); });
+  $('#modelSearch').addEventListener('input', function () { renderModels($('#modelSearch').value); });
   $$('[data-close]').forEach(function (b) {
     b.addEventListener('click', function () {
       var m = { model: '#modelSheet', token: '#tokenSheet', update: '#updateSheet' };
@@ -523,26 +526,49 @@
     if (!Array.isArray(v) || !v.length) return true; // 空=默认全选
     return v.indexOf(id) >= 0;
   }
-  function renderModels() {
+  function vendorOf(id) {
+    var s = String(id || '');
+    if (s.indexOf('/') > 0) return s.split('/')[0];
+    var m = s.match(/^([a-z]+)[-_]/i);
+    return m ? m[1] : '其他';
+  }
+  function renderModels(filter) {
     var list = $('#modelList');
-    if (!models.length) { list.innerHTML = '<div class="loading">暂无模型</div>'; return; }
+    if (!list) return;
+    if (!models.length) { list.innerHTML = '<div class="loading">暂无模型（先在「模型源」选一个通道并测试）</div>'; return; }
     var cur = cfg.model || '';
-    list.innerHTML = models.map(function (m, i) {
-      var active = m.id === cur;
-      var picked = modelPicked(m.id);
-      var badge = m.isDefault ? '<span class="mi-badge">默认</span>' : (m.paid || !m.available ? '<span class="mi-badge paid">需开通</span>' : '');
-      return '<div class="model-item' + (active ? ' active' : '') + (m.available === false ? ' disabled' : '') + '" data-i="' + i + '">'
-        + '<label class="mi-check" title="暴露给 /v1/models"><input type="checkbox" data-pick="' + i + '"' + (picked ? ' checked' : '') + '></label>'
-        + '<div class="mi-main"><span class="mi-name">' + esc(m.name || prettyModel(m.id)) + '</span><span class="mi-id">' + esc(m.id) + '</span></div>'
-        + badge + '</div>';
+    var q = String(filter || '').toLowerCase();
+    var shown = models.map(function (m, i) { return { m: m, i: i }; })
+      .filter(function (o) { return !q || String(o.m.id).toLowerCase().indexOf(q) >= 0 || String(o.m.name || '').toLowerCase().indexOf(q) >= 0; });
+    if (!shown.length) { list.innerHTML = '<div class="loading">没有匹配的模型</div>'; return; }
+    // 按供应商前缀分组
+    var groups = {};
+    shown.forEach(function (o) {
+      var v = vendorOf(o.m.id);
+      (groups[v] = groups[v] || []).push(o);
+    });
+    var keys = Object.keys(groups).sort(function (a, b) { return a.localeCompare(b); });
+    var html = keys.map(function (v) {
+      var items = groups[v].map(function (o) {
+        var m = o.m, i = o.i;
+        var active = m.id === cur;
+        var picked = modelPicked(m.id);
+        var badge = m.isDefault ? '<span class="mi-badge">默认</span>' : (m.paid || !m.available ? '<span class="mi-badge paid">需开通</span>' : '');
+        return '<div class="model-item' + (active ? ' active' : '') + (m.available === false ? ' disabled' : '') + '" data-i="' + i + '">'
+          + '<label class="mi-check" title="暴露给 /v1/models"><input type="checkbox" data-pick="' + i + '"' + (picked ? ' checked' : '') + '></label>'
+          + '<div class="mi-main"><span class="mi-name">' + esc(m.name || prettyModel(m.id)) + '</span><span class="mi-id">' + esc(m.id) + '</span></div>'
+          + badge + '</div>';
+      }).join('');
+      return '<div class="model-group"><div class="mg-title">' + esc(v) + ' <span class="ui-meta">' + groups[v].length + '</span></div>' + items + '</div>';
     }).join('');
+    list.innerHTML = html;
     $$('#modelList .mi-check input').forEach(function (cb) {
       cb.addEventListener('click', function (e) { e.stopPropagation(); });
       cb.addEventListener('change', function () {
         var m = models[+cb.dataset.pick];
         if (!m || !m.id) return;
         if (!Array.isArray(cfg.visibleModels) || !cfg.visibleModels.length) {
-          cfg.visibleModels = models.map(function (x) { return x.id; }); // 首次操作：固化当前全选
+          cfg.visibleModels = models.map(function (x) { return x.id; });
         }
         var idx = cfg.visibleModels.indexOf(m.id);
         if (cb.checked && idx < 0) cfg.visibleModels.push(m.id);
@@ -615,6 +641,32 @@
   }
   function showResult(id, html) { var el = $(id); el.innerHTML = html; el.className = 'update-info show'; }
 
+  // 真实健康检查：调用 /health?deep=1，网关会实测 userId 一致性、模型列表、真实对话
+  function runDiagnosis() {
+    var box = $('#healthResult');
+    if (box) { showResult('#healthResult', '<div class="ui-title">正在全面检测…</div><div class="ui-meta">实测 userId / 模型列表 / 真实对话，请稍候</div>'); }
+    var done = function (r) {
+      var d = (r && r.data && r.data.deep) || (r && r.deep) || {};
+      var checks = d.checks || [];
+      var allOk = d.ok === true && checks.length > 0 && checks.every(function (c) { return c.ok !== false; });
+      var nameMap = { userId: '令牌 / userId', models: '模型列表', chat: '真实对话' };
+      var html = '<div class="ui-title"><span class="' + (allOk ? 'ui-ok' : 'ui-bad') + '">' + (allOk ? '✓ 全部通过' : '✗ 发现问题') + '</span>'
+        + (d.modelCount !== undefined ? ' <span class="ui-meta">· ' + d.modelCount + ' 个可用模型</span>' : '') + '</div>';
+      html += checks.map(function (c) {
+        var cls = c.ok === false ? 'ui-bad' : (c.skip ? 'ui-meta' : 'ui-ok');
+        return '<div class="ui-changelog"><span class="' + cls + '">' + (c.ok === false ? '✗' : '✓') + '</span> '
+          + esc(nameMap[c.name] || c.name) + '：' + esc(c.msg || '') + '</div>';
+      }).join('');
+      if (!allOk && !checks.length) html += '<div class="ui-changelog">' + esc((d && d.error) || '诊断未返回数据，请确认代理已启动') + '</div>';
+      if (box) showResult('#healthResult', html);
+      toast(allOk ? '健康检查通过' : '健康检查发现问题，见下方详情', allOk ? 'ok' : 'bad');
+    };
+    api('GET', '/health?deep=1', '').then(done).catch(function (e) {
+      if (box) showResult('#healthResult', '<div class="ui-title"><span class="ui-bad">✗ 无法连接网关</span></div><div class="ui-changelog">' + esc(e.message) + '</div>');
+      toast('无法连接网关', 'bad');
+    });
+  }
+
   $('#testModel').addEventListener('click', function () {
     if (!hasNative || typeof N.testModel !== 'function') {
       showResult('#testResult', '<div class="ui-title"><span class="ui-ok">✓ 连通正常（预览模拟）</span></div><div class="ui-changelog">我是一个人工智能助手，可以帮你解答问题、处理文本和编写代码。</div><div class="ui-meta">响应约 620 ms</div>');
@@ -636,75 +688,126 @@
     N.testModel(id);
   });
 
-  $('#queryAccount').addEventListener('click', function () {
-    if (!hasNative || typeof N.accountInfo !== 'function') {
-      showResult('#accountResult', '<div class="ui-title">账户信息（预览模拟）</div><div class="ui-changelog">当前账号：138****0000<br>余额字段：上游未提供对外余额接口</div>');
-      return;
-    }
-    var btn = $('#queryAccount'); btn.disabled = true;
-    showResult('#accountResult', '<div class="ui-meta">正在读取上游账户信息…</div>');
-    var id = cbOnce(function (r) {
-      btn.disabled = false;
-      if (!r || !r.ok) { showResult('#accountResult', '<div class="ui-title"><span class="ui-bad">查询失败</span></div><div class="ui-changelog">' + esc((r && r.message) || '未知错误') + '</div>'); return; }
-      var d = r.data || {}, rows = [];
-      // 只展示真实存在的字段，不虚构余额
-      var candidates = ['balance', 'credit', 'point', 'points', 'score', 'quota', 'remain', 'remainQuota', 'availableBalance', 'coins', 'integral', 'amount'];
-      candidates.forEach(function (k) { if (d[k] !== undefined && d[k] !== null) rows.push([k, d[k]]); });
-      // 兜底：扫描嵌套一层对象里可能的余额字段
-      Object.keys(d).forEach(function (k) {
-        var v = d[k];
-        if (v && typeof v === 'object') candidates.forEach(function (ck) {
-          if (v[ck] !== undefined && v[ck] !== null) rows.push([k + '.' + ck, v[ck]]);
-        });
-      });
-      var html = '<div class="ui-title">账户信息</div>';
-      if (rows.length) {
-        rows.slice(0, 12).forEach(function (p) { html += '<div class="ui-changelog">' + esc(p[0]) + '：<strong>' + esc(String(p[1])) + '</strong></div>'; });
-      } else {
-        html += '<div class="ui-changelog">上游账户接口未返回余额 / 积分类字段。该服务的模型当前均为免费额度，用量可在下方统计查看。</div>';
-        var basic = ['username', 'userDomainId', 'userId', 'mobile', 'account', 'nickname'];
-        basic.forEach(function (k) { if (d[k] !== undefined && d[k] !== null) html += '<div class="ui-meta">' + esc(k) + '：' + esc(String(d[k])) + '</div>'; });
-      }
-      showResult('#accountResult', html);
-    });
-    N.accountInfo(id);
-  });
-
   $('#clearUsage').addEventListener('click', function () {
     if (!hasNative || typeof N.clearUsage !== 'function') { toast('预览模式无需清空', 'ok'); loadUsage(); return; }
     N.clearUsage(); loadUsage(); toast('统计已清空', 'ok');
   });
 
-  /* ---------- 模型通道切换 ---------- */
+  /* ---------- 模型通道切换（全部列出，点选要配置的通道） ---------- */
   var chosenChannel = 'mcloud';
-  $$('.chan-opt').forEach(function (b) {
-    b.addEventListener('click', function () {
-      chosenChannel = b.dataset.chan;
-      $$('.chan-opt').forEach(function (x) { x.classList.remove('selected'); });
-      b.classList.add('selected');
-      $('#customChanFields').style.display = chosenChannel === 'custom' ? '' : 'none';
-      // 自动把选定通道写进配置，避免用户忘记点保存
-      cfg.channel = chosenChannel;
+  var activeChannelKey = ''; // 当前点选的通道 key（数据源索引或 'custom'/'mcloud'）
+  function collectChannels() {
+    var list = [{ key: 'mcloud', name: '中国移动云盘', badge: '内置免费', base: '', keyName: '', model: cfg.model || '', mcloud: true }];
+    (DIRECT_SOURCES || []).forEach(function (x, i) {
+      list.push({ key: 'd' + i, name: x.name, badge: x.badge, base: (x.apply && x.apply.base) || '', keyName: (x.apply && x.apply.key) || '', model: (x.apply && x.apply.model) || '' });
+    });
+    (cfg.customApis || []).forEach(function (x, i) {
+      list.push({ key: 'c' + i, name: x.name || ('自定义 ' + (i + 1)), badge: '我的', base: x.base || '', keyName: x.key || '', model: x.model || '', custom: true, idx: i });
+    });
+    list.push({ key: 'custom', name: '自定义 / 手动输入', badge: '编辑', base: '', keyName: '', model: '' });
+    return list;
+  }
+  function findChannelKeyByBase(base) {
+    if (!base) return '';
+    var norm = String(base).replace(/\/+$/, '');
+    var hit = collectChannels().filter(function (c) { return c.base && String(c.base).replace(/\/+$/, '') === norm; })[0];
+    return hit ? hit.key : 'custom';
+  }
+  function renderChannels() {
+    var box = $('#channelList');
+    if (!box) return;
+    var cur = cfg.channel || 'mcloud';
+    var channels = collectChannels();
+    box.innerHTML = channels.map(function (c) {
+      var isCur = (c.key === 'mcloud' && cur === 'mcloud') || (c.key !== 'mcloud' && cur === 'custom' && activeChannelKey === c.key);
+      var sub = c.mcloud ? '内置免费模型' : (c.base || '手动填写地址与模型');
+      return '<button class="chan-card' + (isCur ? ' selected' : '') + '" type="button" data-chkey="' + esc(c.key) + '">'
+        + '<span class="cc-name">' + esc(c.name) + '</span>'
+        + '<span class="cc-badge">' + esc(c.badge) + '</span>'
+        + '<span class="cc-sub">' + esc(sub) + '</span></button>';
+    }).join('');
+    $$('#channelList .chan-card').forEach(function (b) {
+      b.addEventListener('click', function () { pickChannel(b.dataset.chkey); });
+    });
+    // 若当前是 custom 且已记录 activeChannelKey，回填编辑区
+    if (cur === 'custom' && activeChannelKey) {
+      var hit = channels.filter(function (c) { return c.key === activeChannelKey; })[0];
+      if (hit) fillChannelFields(hit);
+    } else if (cur === 'mcloud') {
+      $('#customChanFields').style.display = 'none';
+    }
+  }
+  function fillChannelFields(c) {
+    $('#customChanFields').style.display = '';
+    $('#chanEditTitle').textContent = '编辑：' + (c.name || '自定义上游');
+    $('#cfgUpstreamBase').value = c.base || '';
+    $('#cfgUpstreamKey').value = c.keyName || '';
+    $('#cfgUpstreamModel').value = c.model || '';
+    $('#channelResult').innerHTML = '';
+  }
+  function pickChannel(key) {
+    var channels = collectChannels();
+    var c = channels.filter(function (x) { return x.key === key; })[0];
+    if (!c) return;
+    activeChannelKey = key;
+    if (c.mcloud) {
+      chosenChannel = 'mcloud';
+      cfg.channel = 'mcloud';
+      $('#customChanFields').style.display = 'none';
       if (hasNative) N.saveConfig(JSON.stringify(cfg));
-      toast(chosenChannel === 'custom' ? '已切到自定义上游 · 填好地址后点保存' : '已切回中国移动云盘', 'ok');
-    });
-  });
-  $('#testChannel').addEventListener('click', function () {
-    // 先把当前输入暂存并保存，确保网关读到最新上游配置
+      toast('已切回中国移动云盘', 'ok');
+    } else {
+      chosenChannel = 'custom';
+      cfg.channel = 'custom';
+      fillChannelFields(c);
+      toast('已选 ' + c.name + ' · 可测试后点「启用此通道」', 'ok');
+    }
+    renderChannels();
+  }
+  function currentChannelFields() {
+    return {
+      base: $('#cfgUpstreamBase').value.trim().replace(/\/+$/, ''),
+      keyName: $('#cfgUpstreamKey').value.trim(),
+      model: $('#cfgUpstreamModel').value.trim()
+    };
+  }
+  function applyChannel() {
+    var f = currentChannelFields();
+    if (!f.base) { $('#channelResult').innerHTML = '<span class="ui-bad">请先填上游地址</span>'; return; }
     cfg.channel = 'custom';
-    cfg.upstreamBase = $('#cfgUpstreamBase').value.trim().replace(/\/+$/, '');
-    cfg.upstreamKey = $('#cfgUpstreamKey').value.trim();
-    cfg.upstreamModel = $('#cfgUpstreamModel').value.trim();
-    if (!cfg.upstreamBase) { $('#channelResult').innerHTML = '<span class="ui-bad">请先填上游地址</span>'; return; }
+    cfg.upstreamBase = f.base;
+    cfg.upstreamKey = f.keyName;
+    cfg.upstreamModel = f.model;
+    if (hasNative) {
+      N.saveConfig(JSON.stringify(cfg));
+      N.restartProxy();
+    }
+    $('#channelResult').innerHTML = '<span class="ui-ok">✓ 已启用并重启代理</span><span class="ui-meta">等 1-2 秒后点「健康检查」验证真实连通</span>';
+    refreshStatus();
+  }
+  $('#applyChannel').addEventListener('click', applyChannel);
+  $('#testChannel').addEventListener('click', function () {
+    var f = currentChannelFields();
+    if (!f.base) { $('#channelResult').innerHTML = '<span class="ui-bad">请先填上游地址</span>'; return; }
+    // 先保存到配置并重启，再等待端口就绪后测试，避免"重启后立即测"的竞态
+    cfg.channel = 'custom';
+    cfg.upstreamBase = f.base;
+    cfg.upstreamKey = f.keyName;
+    cfg.upstreamModel = f.model;
     if (hasNative) N.saveConfig(JSON.stringify(cfg));
-    $('#channelResult').innerHTML = '正在测试连通性…';
-    // 用现有的 testModel（走本地代理 = custom 透传），收到正文即成功
-    var id = cbOnce(function (r) {
-      if (r && r.ok) $('#channelResult').innerHTML = '<span class="ui-ok">✓ 连通正常</span> · ' + esc(r.latencyMs) + 'ms<br><span class="ui-meta">' + esc((r.reply || '').slice(0, 120)) + '</span>';
-      else $('#channelResult').innerHTML = '<span class="ui-bad">✗ 失败</span> · ' + esc((r && r.message) || '未知错误');
-    });
-    if (hasNative) N.testModel(id);
-    else $('#channelResult').innerHTML = '<span class="ui-meta">预览模式：真机上会发「用一句话介绍你自己」测试</span>';
+    $('#channelResult').innerHTML = '正在保存并等待代理就绪…';
+    var doTest = function () {
+      $('#channelResult').innerHTML = '正在测试连通性…';
+      var id = cbOnce(function (r) {
+        if (r && r.ok) $('#channelResult').innerHTML = '<span class="ui-ok">✓ 连通正常</span> · ' + esc(r.latencyMs) + 'ms<br><span class="ui-meta">' + esc((r.reply || '').slice(0, 120)) + '</span>';
+        else $('#channelResult').innerHTML = '<span class="ui-bad">✗ 失败</span> · ' + esc((r && r.message) || '未知错误');
+      });
+      if (hasNative) {
+        if (typeof N.isRunning === 'function' && !N.isRunning()) { setTimeout(doTest, 600); return; }
+        N.testModel(id);
+      } else $('#channelResult').innerHTML = '<span class="ui-meta">预览模式：真机上会实测</span>';
+    };
+    setTimeout(doTest, hasNative ? 1300 : 0); // 等重启完成
   });
 
   /* ---------- 模型源向导 ---------- */
@@ -748,43 +851,67 @@
       probe: 'https://text.pollinations.ai/openai/models',
       apply: { base: 'https://text.pollinations.ai/openai', key: '', model: 'openai' } }
   ];
-  var PROXY_SOURCES = [
-    { name: 'ZeroToken', badge: '无需 Key', badgeKey: false, desc: '浏览器自动化复用网页额度，13 家平台：Claude / ChatGPT / DeepSeek / Gemini / Kimi / 豆包 / GLM 等。手机号登录对应网页即可。', meta: 'MIT · Node ≥22 + Chrome · 监听 18789', cmd: 'npm i -g zerotoken && zerotoken login kimi-web' },
-    { name: 'OpenClaw Zero-Token', badge: '无需 Key', badgeKey: false, desc: 'Playwright 抓网页 Cookie，12 家平台统一 OpenAI 网关。支持 AskOnce 多模型对比。', meta: 'MIT · Node ≥22 + pnpm + Chrome', cmd: 'git clone https://github.com/linuxhsj/openclaw-zero-token.git' },
-    { name: 'ds-free-api', badge: '无需 Key', badgeKey: false, desc: '把 DeepSeek 网页免费额度转成 OpenAI 接口，单二进制、带管理面板。需自己的 DeepSeek 账号。', meta: '开源 · Rust 单文件 · 监听 22217', cmd: 'docker run -d -p 22217:22217 ds-free-api' },
-    { name: 'g4f (GPT4Free)', badge: '无需 Key', badgeKey: false, desc: '聚合多家可访问 provider，OpenAI 兼容 API。部分 provider 免登录，部分需 Cookie/HAR。', meta: 'GPLv3 · Python 3.10+ · 监听 1337', cmd: 'python -m g4f --port 1337' }
+  // 需免费 Key 的国内直连池（手机号注册即可，比境外免 Key 池更适合国内手机）
+  var CN_KEY_SOURCES = [
+    { name: 'ModelScope 魔搭', badge: '免费 Key · 国内直连', badgeKey: true,
+      desc: '阿里魔搭社区推理 API，手机号实名注册后拿免费 Key。国内直连速度快，模型丰富（DeepSeek/Qwen/GLM 等）。/models 免鉴权可测。',
+      meta: 'base: https://api-inference.modelscope.cn/v1 · 需 Key',
+      cmd: 'https://modelscope.cn/my/myaccesstoken',
+      probe: 'https://api-inference.modelscope.cn/v1/models',
+      apply: { base: 'https://api-inference.modelscope.cn/v1', key: '', model: 'deepseek-ai/DeepSeek-V4-Flash-0731' } },
+    { name: '智谱 GLM Flash', badge: '永久免费 · 国内直连', badgeKey: true,
+      desc: '智谱开放平台 GLM-4.7-Flash / GLM-4-Flash 永久免费，手机号注册拿 Key，国内直连。中文能力强。',
+      meta: 'base: https://open.bigmodel.cn/api/paas/v4/ · 需 Key',
+      cmd: 'https://open.bigmodel.cn/usercenter/apikeys',
+      apply: { base: 'https://open.bigmodel.cn/api/paas/v4', key: '', model: 'glm-4.7-flash' } },
+    { name: '硅基流动', badge: '免费额度 · 国内直连', badgeKey: true,
+      desc: 'SiliconFlow 聚合多家开源模型，新用户送额度，部分小模型长期免费。手机号注册拿 Key，国内直连。',
+      meta: 'base: https://api.siliconflow.cn/v1 · 需 Key',
+      cmd: 'https://cloud.siliconflow.cn/account/ak',
+      apply: { base: 'https://api.siliconflow.cn/v1', key: '', model: 'Qwen/Qwen2.5-7B-Instruct' } },
+    { name: '阿里百炼', badge: '免费额度 · 国内直连', badgeKey: true,
+      desc: '阿里云百炼 OpenAI 兼容模式，每模型送 100 万 token（90 天）。需注册拿 Key，国内直连。',
+      meta: 'base: https://dashscope.aliyuncs.com/compatible-mode/v1 · 需 Key',
+      cmd: 'https://bailian.console.aliyun.com',
+      apply: { base: 'https://dashscope.aliyuncs.com/compatible-mode/v1', key: '', model: 'qwen-plus' } }
   ];
+  // 境外免费 Key 池（网络条件好时可用）
   var OFFICIAL_SOURCES = [
-    { name: 'GitHub Models', badge: '免费 Key', badgeKey: true, desc: 'GPT-4o / Llama / DeepSeek 等，生成 GitHub Token 即可调用，官方稳定。', meta: 'base_url: https://models.github.ai/v1', cmd: 'https://github.com/settings/tokens' },
-    { name: 'Groq', badge: '免费 Key', badgeKey: true, desc: 'Llama / GPT-OSS 等高速推理，免费额度充足。', meta: 'base_url: https://api.groq.com/openai/v1', cmd: 'https://console.groq.com/keys' },
-    { name: 'Cerebras', badge: '免费 Key', badgeKey: true, desc: '超高速 Llama / Qwen，免费层可用。', meta: 'base_url: https://api.cerebras.ai/v1', cmd: 'https://cloud.cerebras.ai' },
-    { name: 'FreeLLMAPI', badge: '聚合免费', badgeKey: true, desc: '把 14+ 家免费额度聚合到一个 /v1，密钥 AES-256-GCM 加密存本地。需各家免费 Key。', meta: 'MIT · Node/Docker · 监听 3001', cmd: 'docker run -d -p 3001:3001 freellmapi' }
+    { name: 'GitHub Models', badge: '免费 Key', badgeKey: true, desc: 'GPT-4o / Llama / DeepSeek 等，生成 GitHub Token 即可调用，官方稳定。需能访问 GitHub。', meta: 'base_url: https://models.github.ai/v1', cmd: 'https://github.com/settings/tokens',
+      apply: { base: 'https://models.github.ai/v1', key: '', model: 'openai/gpt-4o' } },
+    { name: 'Groq', badge: '免费 Key', badgeKey: true, desc: 'Llama / GPT-OSS 等高速推理，免费额度充足。需能访问境外。', meta: 'base_url: https://api.groq.com/openai/v1', cmd: 'https://console.groq.com/keys',
+      apply: { base: 'https://api.groq.com/openai/v1', key: '', model: 'llama-3.3-70b-versatile' } },
+    { name: 'Cerebras', badge: '免费 Key', badgeKey: true, desc: '超高速 Llama / Qwen，免费层可用。需能访问境外。', meta: 'base_url: https://api.cerebras.ai/v1', cmd: 'https://cloud.cerebras.ai',
+      apply: { base: 'https://api.cerebras.ai/v1', key: '', model: 'llama-3.3-70b' } }
   ];
-  function srcCard(x, idx, probe) {
+  function srcCard(x, idx, probe, prefix) {
     var apply = x.apply;
     var speedBtn = probe
       ? '<button class="src-cmd src-speed" type="button" data-speed="' + esc(probe) + '">测速</button>'
       : '';
-    var speedStatus = probe ? '<div class="src-probe" id="probe-' + idx + '"></div>' : '';
+    var speedStatus = probe ? '<div class="src-probe" id="probe-' + prefix + idx + '"></div>' : '';
+    var copyBtn = x.cmd ? '<button class="src-cmd" type="button" data-copy="' + esc(x.cmd) + '">' + (x.badgeKey ? '获取 Key' : esc(x.cmd)) + '</button>' : '';
     return '<div class="src-card"><div class="src-card-head"><strong>' + esc(x.name) + '</strong><span class="src-badge' + (x.badgeKey ? ' key' : '') + '">' + esc(x.badge) + '</span></div>'
       + '<p class="src-desc">' + esc(x.desc) + '</p><div class="src-meta">' + esc(x.meta) + '</div>'
       + speedStatus
-      + '<div class="src-cmds"><button class="src-cmd" type="button" data-copy="' + esc(x.cmd) + '">' + esc(x.cmd) + '</button>'
-      + speedBtn
-      + (apply
-          ? '<button class="src-cmd src-go" type="button" data-apply="' + idx + '">一键配置 →</button>'
-          : '<button class="src-cmd src-go" type="button" data-goto="1">去配置 →</button>')
+      + '<div class="src-cmds">' + copyBtn + speedBtn
+      + (apply ? '<button class="src-cmd src-go" type="button" data-apply="' + prefix + idx + '">一键配置 →</button>' : '')
       + '</div></div>';
   }
   function renderSources() {
     var d0 = $('#directSourceList');
-    if (d0) d0.innerHTML = DIRECT_SOURCES.map(function (x, i) { return srcCard(x, i, x.probe); }).join('');
-    var box = $('#proxySourceList');
-    if (box) box.innerHTML = PROXY_SOURCES.map(function (x, i) { return srcCard(x, 'p' + i); }).join('');
+    if (d0) d0.innerHTML = DIRECT_SOURCES.map(function (x, i) { return srcCard(x, i, x.probe, 'd'); }).join('');
+    var cn = $('#cnSourceList');
+    if (cn) cn.innerHTML = CN_KEY_SOURCES.map(function (x, i) { return srcCard(x, i, x.probe, 'n'); }).join('');
     var box2 = $('#officialSourceList');
-    if (box2) box2.innerHTML = OFFICIAL_SOURCES.map(function (x, i) { return srcCard(x, 'o' + i); }).join('');
+    if (box2) box2.innerHTML = OFFICIAL_SOURCES.map(function (x, i) { return srcCard(x, i, x.probe, 'o'); }).join('');
+    // 自定义 API 列表
+    renderCustomApis();
+    // apply 映射：合并三组数据源
     var applyMap = {};
-    DIRECT_SOURCES.forEach(function (x, i) { applyMap[i] = x.apply; });
+    [['d', DIRECT_SOURCES], ['n', CN_KEY_SOURCES], ['o', OFFICIAL_SOURCES]].forEach(function (pair) {
+      pair[1].forEach(function (x, i) { applyMap[pair[0] + i] = x.apply; });
+    });
     $$('#page-source .src-cmd').forEach(function (b) {
       b.addEventListener('click', function () {
         if (b.dataset.speed) {
@@ -811,29 +938,92 @@
         } else if (b.dataset.apply !== undefined) {
           var a = applyMap[b.dataset.apply];
           if (!a) return;
+          // 填入配置页编辑区（不立即保存，让用户补 Key 并测试）
           chosenChannel = 'custom';
           cfg.channel = 'custom';
-          if (a.base) cfg.upstreamBase = a.base;
-          if (a.key !== undefined) cfg.upstreamKey = a.key;
-          if (a.model) cfg.upstreamModel = a.model;
+          cfg.upstreamBase = a.base || '';
+          cfg.upstreamKey = a.key || '';
+          cfg.upstreamModel = a.model || '';
+          activeChannelKey = 'custom';
           if (hasNative) N.saveConfig(JSON.stringify(cfg));
           showPage('config');
           loadConfig();
-          toast('已填入 ' + (a.base || '上游') + '，可点「测试」验证', 'ok');
-        } else if (b.dataset.goto) {
-          chosenChannel = 'custom';
-          cfg.channel = 'custom';
-          if (hasNative) N.saveConfig(JSON.stringify(cfg));
-          showPage('config');
-          loadConfig();
-          toast('已切到自定义上游，请填地址', 'ok');
+          toast('已填入配置，请补 Key（如需）后点「测试此通道」', 'ok');
         } else if (b.dataset.copy) {
           copyText(b.dataset.copy);
           toast('已复制', 'ok');
         }
       });
     });
+    // 自定义 API 添加按钮
+    var addBtn = $('#addApiBtn');
+    if (addBtn) addBtn.addEventListener('click', function () { openApiEditor(-1); });
   }
+  function renderCustomApis() {
+    var box = $('#customApiList');
+    if (!box) return;
+    var arr = cfg.customApis || [];
+    if (!arr.length) { box.innerHTML = '<div class="ui-meta">还没有自定义 API，点右上角「+ 添加」</div>'; return; }
+    box.innerHTML = arr.map(function (x, i) {
+      return '<div class="api-card"><div class="api-card-head"><strong>' + esc(x.name || ('自定义 ' + (i + 1))) + '</strong></div>'
+        + '<div class="src-meta">' + esc(x.base || '') + (x.model ? ' · ' + esc(x.model) : '') + '</div>'
+        + '<div class="api-card-actions">'
+        + '<button class="mini-btn" type="button" data-api-use="' + i + '">启用</button>'
+        + '<button class="mini-btn" type="button" data-api-edit="' + i + '">编辑</button>'
+        + '<button class="mini-btn" type="button" data-api-del="' + i + '">删除</button>'
+        + '</div></div>';
+    }).join('');
+    $$('#customApiList [data-api-use]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var x = cfg.customApis[+b.dataset.apiUse];
+        if (!x) return;
+        chosenChannel = 'custom'; cfg.channel = 'custom';
+        cfg.upstreamBase = x.base || ''; cfg.upstreamKey = x.key || ''; cfg.upstreamModel = x.model || '';
+        activeChannelKey = 'c' + b.dataset.apiUse;
+        if (hasNative) N.saveConfig(JSON.stringify(cfg));
+        showPage('config'); loadConfig();
+        toast('已启用 ' + (x.name || '自定义 API'), 'ok');
+      });
+    });
+    $$('#customApiList [data-api-edit]').forEach(function (b) {
+      b.addEventListener('click', function () { openApiEditor(+b.dataset.apiEdit); });
+    });
+    $$('#customApiList [data-api-del]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var i = +b.dataset.apiDel;
+        if (!confirm('删除这个自定义 API？')) return;
+        cfg.customApis.splice(i, 1);
+        if (hasNative) N.saveConfig(JSON.stringify(cfg));
+        renderCustomApis(); renderChannels();
+        toast('已删除', 'ok');
+      });
+    });
+  }
+  var editingApiIndex = -1;
+  function openApiEditor(idx) {
+    editingApiIndex = idx;
+    var ed = $('#customApiEditor');
+    if (!ed) return;
+    var x = idx >= 0 ? (cfg.customApis || [])[idx] : null;
+    $('#apiName').value = x ? (x.name || '') : '';
+    $('#apiBase').value = x ? (x.base || '') : '';
+    $('#apiKey').value = x ? (x.key || '') : '';
+    $('#apiModel').value = x ? (x.model || '') : '';
+    ed.style.display = '';
+  }
+  function closeApiEditor() { var ed = $('#customApiEditor'); if (ed) ed.style.display = 'none'; editingApiIndex = -1; }
+  $('#apiSave').addEventListener('click', function () {
+    var base = $('#apiBase').value.trim().replace(/\/+$/, '');
+    if (!base) { toast('请填 Base URL', 'bad'); return; }
+    if (!Array.isArray(cfg.customApis)) cfg.customApis = [];
+    var item = { name: $('#apiName').value.trim() || ('自定义 ' + (cfg.customApis.length + 1)), base: base, key: $('#apiKey').value.trim(), model: $('#apiModel').value.trim() };
+    if (editingApiIndex >= 0) cfg.customApis[editingApiIndex] = item;
+    else cfg.customApis.push(item);
+    if (hasNative) N.saveConfig(JSON.stringify(cfg));
+    closeApiEditor(); renderCustomApis(); renderChannels();
+    toast('已保存自定义 API', 'ok');
+  });
+  $('#apiCancel').addEventListener('click', closeApiEditor);
   function copyText(t) {
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).catch(function () {});
     else { var ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) {} document.body.removeChild(ta); }

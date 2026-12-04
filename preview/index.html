@@ -90,6 +90,7 @@
           <button class="action" data-act="update"><svg><use href="#i-refresh"/></svg><span>检查更新</span></button>
           <button class="action" data-act="copyaddr"><svg><use href="#i-copy"/></svg><span>复制地址</span></button>
         </div>
+        <div id="healthResult" class="update-info"></div>
 
         <div class="section-title">实时日志预览 <button class="mini-btn" data-goto="logs">全部 <svg><use href="#i-file"/></svg></button></div>
         <pre id="previewLogs" class="log-box small">等待日志…</pre>
@@ -128,19 +129,20 @@
         </div>
 
         <div class="group">
-          <div class="group-title"><svg><use href="#i-globe"/></svg>模型通道</div>
-          <div class="chan-switch">
-            <button class="chan-opt selected" data-chan="mcloud" type="button"><strong>中国移动云盘</strong><small>内置免费模型 · 无需外部服务</small></button>
-            <button class="chan-opt" data-chan="custom" type="button"><strong>自定义上游</strong><small>zerotoken / g4f / 官方免费额度等</small></button>
-          </div>
+          <div class="group-title"><svg><use href="#i-globe"/></svg>模型通道 <span class="ui-meta">（全部列出，点选要用的通道）</span></div>
+          <div id="channelList" class="channel-list"></div>
           <div id="customChanFields" style="display:none">
-            <label class="field"><span>上游地址（含 /v1）</span><input id="cfgUpstreamBase" type="text" spellcheck="false" placeholder="http://192.168.1.5:18789/v1"></label>
-            <label class="field"><span>上游密钥（可选）</span><input id="cfgUpstreamKey" type="text" spellcheck="false" placeholder="zerotoken 一般留空"></label>
-            <label class="field"><span>模型名（可选覆盖）</span><input id="cfgUpstreamModel" type="text" spellcheck="false" placeholder="如 deepseek-chat"></label>
-            <button id="testChannel" class="soft-btn" type="button"><svg><use href="#i-bolt"/></svg>测试此通道</button>
+            <div class="ui-title" id="chanEditTitle">编辑通道</div>
+            <label class="field"><span>上游地址（含 /v1）</span><input id="cfgUpstreamBase" type="text" spellcheck="false" placeholder="https://api.example.com/v1"></label>
+            <label class="field"><span>上游密钥（可选）</span><input id="cfgUpstreamKey" type="text" spellcheck="false" placeholder="免费池一般留空，官方额度填 Key"></label>
+            <label class="field"><span>模型名（可选覆盖）</span><input id="cfgUpstreamModel" type="text" spellcheck="false" placeholder="如 kilo-auto/free"></label>
+            <div class="chan-edit-actions">
+              <button id="testChannel" class="soft-btn" type="button"><svg><use href="#i-bolt"/></svg>测试此通道</button>
+              <button id="applyChannel" class="primary-btn" type="button"><svg><use href="#i-check"/></svg>启用此通道</button>
+            </div>
             <div id="channelResult" class="proxy-result"></div>
           </div>
-          <p class="usage-tip" style="margin:8px 0 0">想接入别的平台？去「模型源」页看搭建指引 →</p>
+          <p class="usage-tip" style="margin:8px 0 0">可在「模型源」页测速、添加自定义 API →</p>
         </div>
 
         <div class="group">
@@ -192,20 +194,13 @@
 
     <section id="page-usage" class="page">
       <div class="scroll">
-        <div class="page-head"><h2>用量与检测</h2><p>账户余额、用量统计与模型连通性测试</p></div>
+        <div class="page-head"><h2>用量与检测</h2><p>用量统计与模型连通性测试</p></div>
 
         <div class="group">
           <div class="group-title"><svg><use href="#i-bolt"/></svg>模型连通性测试</div>
           <p class="usage-tip">向当前模型发送「用一句话介绍你自己」，收到正文回复即为连通正常。</p>
           <button id="testModel" class="primary-btn" type="button"><svg><use href="#i-play"/></svg>开始测试</button>
           <div id="testResult" class="update-info"></div>
-        </div>
-
-        <div class="group">
-          <div class="group-title"><svg><use href="#i-key"/></svg>账户与余额</div>
-          <p class="usage-tip">从上游账户信息中读取余额 / 积分字段（若上游未提供则如实说明）。</p>
-          <button id="queryAccount" class="soft-btn" type="button"><svg><use href="#i-refresh"/></svg>查询账户信息</button>
-          <div id="accountResult" class="update-info"></div>
         </div>
 
         <div class="group">
@@ -225,37 +220,48 @@
 
     <section id="page-source" class="page">
       <div class="scroll">
-        <div class="page-head"><h2>模型源</h2><p>免费 · 开源 · 凭证只留本机</p></div>
+        <div class="page-head"><h2>模型源</h2><p>免费 · 手机直连 · 凭证只留本机</p></div>
         <div class="src-note">
-          <strong>原理</strong>：第 ① 类是<strong>手机直连免费池</strong>——纯云端接口，App 直接调用，无需电脑、无需登录、无需 API Key，已在手机端实测可用。第 ② 类是<strong>开源反代</strong>，需跑在你自己的电脑/服务器上，用网页账号登录（无需 API Key），对外提供 OpenAI 兼容接口。<strong>凭证全程留在本机，不经过任何第三方中转</strong>。
+          <strong>说明</strong>：这里全是<strong>手机可直连的云端接口</strong>，App 直接调用，无需电脑、无需搭建。① 免 Key 池（境外域名，网络好时可用）；② 国内直连池（需免费 Key，手机号注册，速度稳定）；③ 境外免费 Key；④ 自己添加任意 OpenAI 兼容 API。每个都可点「测速」实测当前网络能否连通。
         </div>
 
         <div class="group">
-          <div class="group-title"><svg><use href="#i-spark"/></svg>① 手机直连免费池（免登录 / 免 Key / 已实测）</div>
+          <div class="group-title"><svg><use href="#i-spark"/></svg>① 免 Key 池（境外 · 点测速确认可用性）</div>
           <div id="directSourceList"></div>
         </div>
 
         <div class="group">
-          <div class="group-title"><svg><use href="#i-key"/></svg>② 账号登录型反代（需电脑搭建，无需 API Key）</div>
-          <div id="proxySourceList"></div>
-        </div>
-
-        <div class="src-warn">
-          ⚠ 第 ② 类反代需要 Chrome 自动化登录，手机 App 内跑不起来。请在电脑上搭建，再把局域网地址填进「配置 → 自定义上游」。网页端调用有风控，建议用次要账号、别高频。第 ① 类免费池可直接用。
+          <div class="group-title"><svg><use href="#i-key"/></svg>② 国内直连池（需免费 Key · 推荐）</div>
+          <div id="cnSourceList"></div>
         </div>
 
         <div class="group">
-          <div class="group-title"><svg><use href="#i-spark"/></svg>③ 官方免费额度（需免费 Key）</div>
+          <div class="group-title"><svg><use href="#i-globe"/></svg>③ 境外免费 Key（需网络条件）</div>
           <div id="officialSourceList"></div>
+        </div>
+
+        <div class="group">
+          <div class="group-title"><svg><use href="#i-plus"/></svg>④ 我的自定义 API <button id="addApiBtn" class="mini-btn" type="button">+ 添加</button></div>
+          <div id="customApiList" class="custom-api-list"></div>
+          <div id="customApiEditor" class="custom-api-editor" style="display:none">
+            <label class="field"><span>名称</span><input id="apiName" type="text" placeholder="如 我的中转"></label>
+            <label class="field"><span>Base URL（含 /v1）</span><input id="apiBase" type="text" spellcheck="false" placeholder="https://api.example.com/v1"></label>
+            <label class="field"><span>API Key</span><input id="apiKey" type="text" spellcheck="false" placeholder="留空则免鉴权"></label>
+            <label class="field"><span>默认模型</span><input id="apiModel" type="text" spellcheck="false" placeholder="如 gpt-4o-mini"></label>
+            <div class="chan-edit-actions">
+              <button id="apiSave" class="primary-btn" type="button">保存</button>
+              <button id="apiCancel" class="soft-btn" type="button">取消</button>
+            </div>
+          </div>
         </div>
 
         <div class="group">
           <div class="group-title"><svg><use href="#i-info"/></svg>安全说明</div>
           <p class="usage-tip" style="margin:0">
-            · 这些项目均为 MIT / GPL 开源，可自行审计源码。<br>
-            · 登录 Cookie 保存在你自己的设备上（zerotoken 权限 600），App 只保存上游地址。<br>
+            · 所有 API 地址与 Key 只保存在你手机本地，不上传任何服务器。<br>
             · 本 App 的令牌（中国移动）只发往 *.yun.139.com 官方域名，不经过上游节点。<br>
-            · 上游故障不影响内置的「中国移动云盘」通道，随时可切回。
+            · 测速经本地网关代理探测（域名白名单），不会把请求发到任意地址。<br>
+            · 上游故障不影响内置「中国移动云盘」通道，随时可切回。
           </p>
         </div>
       </div>
@@ -304,7 +310,8 @@
   <div class="drawer-mask" data-close="model"></div>
   <div class="sheet-panel">
     <div class="drawer-head"><strong>选择模型</strong><button class="icon-btn" data-close="model" type="button">✕</button></div>
-    <p class="sheet-tip">点模型名 = 设为默认；勾选框 = 是否暴露给 /v1/models（保存后重启代理生效）</p>
+    <p class="sheet-tip">全部模型按供应商前缀分组 · 点名称=设为默认 · 勾选=暴露给 /v1/models</p>
+    <input id="modelSearch" class="model-search" type="text" placeholder="搜索模型名 / ID…" spellcheck="false">
     <div class="pick-actions-mini">
       <button id="reloadModels" class="mini-btn" type="button"><svg><use href="#i-refresh"/></svg>刷新</button>
       <button id="pickAll" class="mini-btn" type="button">全选</button>

@@ -137,6 +137,80 @@ async function ensureUserId() {
   return userIdLookup;
 }
 
+// ---------- 综合诊断：真实探测上游，不再只看配置回显 ----------
+// Checks: userId 一致性（以令牌为准）、模型列表可拉取、真实对话可完成。
+async function diagnose() {
+  const out = { ok: true, channel: CFG.channel, checks: [] };
+  const push = (c) => { out.checks.push(c); if (c.ok === false) out.ok = false; };
+
+  // (1) userId 一致性：以令牌解析出的 userDomainId 为准，不一致则自动校正
+  if (CFG.channel === 'custom') {
+    push({ name: 'userId', ok: true, skip: true, msg: '自定义上游不校验中国移动 userId' });
+  } else if (!CFG.authorization) {
+    push({ name: 'userId', ok: false, msg: '未配置令牌' });
+  } else {
+    try {
+      const tokenUid = await fetchUserIdFromToken(CFG.authorization);
+      if (!tokenUid) push({ name: 'userId', ok: false, msg: '无法从令牌解析 userId（网络或令牌失效）' });
+      else if (!CFG.userId) push({ name: 'userId', ok: false, msg: '配置缺 userId，后台补全中' });
+      else if (tokenUid !== CFG.userId) {
+        CFG.userId = tokenUid;
+        persistConfig({ userId: tokenUid });
+        push({ name: 'userId', ok: false, msg: '配置与令牌不一致，已按令牌校正为 ' + tokenUid });
+      } else push({ name: 'userId', ok: true, msg: '配置与令牌一致' });
+    } catch (e) {
+      push({ name: 'userId', ok: false, msg: '解析失败: ' + e.message });
+    }
+  }
+
+  // (2) 模型列表：真实拉取，数量 > 0 才算通过
+  let modelCount = 0;
+  try {
+    if (CFG.channel === 'custom') {
+      if (!CFG.upstreamBase) push({ name: 'models', ok: false, msg: '未配置上游地址' });
+      else {
+        const h = CFG.upstreamKey ? { authorization: 'Bearer ' + CFG.upstreamKey } : {};
+        const r = await fetch(CFG.upstreamBase.replace(/\/+$/, '') + '/models', { headers: h, signal: AbortSignal.timeout(15000) });
+        const j = await r.json().catch(() => ({}));
+        const arr = Array.isArray(j) ? j : (j.data || j.models || []);
+        modelCount = arr.length;
+        push({ name: 'models', ok: r.ok && modelCount > 0, count: modelCount,
+          msg: r.ok ? (modelCount ? '上游返回 ' + modelCount + ' 个模型' : '上游返回空模型列表') : ('HTTP ' + r.status) });
+      }
+    } else {
+      const cfg = await fetchModelConfig();
+      modelCount = (cfg && cfg.modelList || []).length;
+      push({ name: 'models', ok: modelCount > 0, count: modelCount,
+        msg: modelCount ? '上游返回 ' + modelCount + ' 个模型' : '模型列表为空' });
+    }
+  } catch (e) {
+    push({ name: 'models', ok: false, count: 0, msg: '拉取失败: ' + e.message });
+  }
+  out.modelCount = modelCount;
+
+  // (3) 真实对话：走完整网关链路（经本机 /v1/chat/completions），拿到正文才算通过
+  try {
+    const testModel = CFG.channel === 'custom' ? (CFG.upstreamModel || '') : CFG.model;
+    const r = await fetch('http://127.0.0.1:' + CFG.port + '/v1/chat/completions', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: testModel, messages: [{ role: 'user', content: '只回复两个字：正常' }], stream: false }),
+      signal: AbortSignal.timeout(30000),
+    });
+    const j = await r.json().catch(() => ({}));
+    const msg = j && j.choices && j.choices[0] && (j.choices[0].message || {});
+    let txt = String(msg.content || msg.reasoning || '').trim();
+    // 有些上游/本地网关把错误塞进正文（如「[上游错误] 鉴权失败」），必须识别，不能误判成功
+    const errMark = /\[上游错误\]|鉴权失败|authentication|invalid.*token|invalid.*key|overload|rate.?limit|error\b|错误|失败/i;
+    const looksError = !r.ok || !!j?.error || (!!txt && errMark.test(txt));
+    push({ name: 'chat', ok: r.ok && !!txt && !looksError,
+      msg: looksError ? ('对话失败：' + (txt || String((j && j.error && j.error.message) || 'HTTP ' + r.status)).slice(0, 80))
+        : (txt ? '对话成功：' + txt.slice(0, 40) : '收到响应但正文为空') });
+  } catch (e) {
+    push({ name: 'chat', ok: false, msg: '对话失败: ' + e.message });
+  }
+  return out;
+}
+
 /**
  * 工具循环里的思考策略。
  *
@@ -3648,7 +3722,7 @@ const server = http.createServer(async (req, res) => {
     if (CFG.apiKey && !isAuth(req)) return bad(res, 401, 'invalid proxy api key', 'authentication_error');
 
     if (p === '/' || p === '/health') {
-      return json(res, 200, {
+      const payload = {
         ok: true,
         service: 'mcloud-ai-proxy',
         version: 2,
@@ -3660,7 +3734,11 @@ const server = http.createServer(async (req, res) => {
         channel: CFG.channel,
         upstreamBase: CFG.upstreamBase,
         models: CFG.channel === 'custom' ? [] : MODELS.map((m) => m.code),
-      });
+      };
+      if (u.searchParams.get('deep') === '1') {
+        try { payload.deep = await diagnose(); } catch (e) { payload.deep = { ok: false, error: e.message }; }
+      }
+      return json(res, 200, payload);
     }
 
     // 免费池探测：经网关代理请求上游 /models，规避 WebView 跨域限制。
@@ -3669,7 +3747,9 @@ const server = http.createServer(async (req, res) => {
       const target = u.searchParams.get('url') || '';
       const allow = ['api.kilo.ai', 'api.llm7.io', 'oai.endpoints.kepler.ai.cloud.ovh.net',
         'blockrun.ai', 'opencode.ai', 'text.pollinations.ai', 'api.openrouter.ai',
-        'api.groq.com', 'api.cerebras.ai', 'models.github.ai'];
+        'api.groq.com', 'api.cerebras.ai', 'models.github.ai',
+        'api-inference.modelscope.cn', 'open.bigmodel.cn', 'api.siliconflow.cn',
+        'dashscope.aliyuncs.com'];
       let host = '';
       try { host = new URL(target).hostname; } catch (e) {}
       if (!target || !allow.includes(host)) return json(res, 400, { ok: false, error: '域名不在允许列表' });

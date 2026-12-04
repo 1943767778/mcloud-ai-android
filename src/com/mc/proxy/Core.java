@@ -313,6 +313,53 @@ public final class Core {
     /** 独立通道拉取模型列表：直连上游 config/get，返回标准 JSON（含 ok/models/source）。 */
     public static String fetchModelsDirect() {
         JSONObject c = config();
+        String channel = c.optString("channel", "mcloud");
+
+        // 【修复】custom 通道：模型来自自定义上游，必须经本地网关 /v1/models 拉取，
+        // 绝不能用中国移动令牌/userId 去请求 ai.yun.139.com（那样必然失败或列错模型）。
+        if ("custom".equals(channel)) {
+            String base = "http://" + c.optString("host", "127.0.0.1") + ":" + c.optInt("port", 8787);
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(base + "/v1/models").openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(20000);
+                String key = c.optString("apiKey", "");
+                if (!key.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + key);
+                int status = conn.getResponseCode();
+                InputStream is = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                String body = streamToString(is);
+                JSONObject j = new JSONObject(body);
+                JSONArray data = j.optJSONArray("data");
+                JSONArray out = new JSONArray();
+                if (data != null) {
+                    for (int i = 0; i < data.length(); i++) {
+                        JSONObject m = data.getJSONObject(i);
+                        JSONObject x = new JSONObject();
+                        String id = m.optString("id", "");
+                        x.put("id", id);
+                        String nm = m.optString("display_name", "");
+                        if (nm.isEmpty()) nm = m.optString("name", id);
+                        x.put("name", nm);
+                        x.put("available", true);
+                        out.put(x);
+                    }
+                }
+                JSONObject res = new JSONObject();
+                res.put("ok", status >= 200 && status < 300);
+                res.put("models", out);
+                res.put("source", "custom-via-gateway");
+                if (status >= 400) res.put("message", "HTTP " + status + " " + body.substring(0, Math.min(160, body.length())));
+                return res.toString();
+            } catch (Exception e) {
+                return "{\"ok\":false,\"message\":" + JSONObject.quote(String.valueOf(e.getMessage())) + "}";
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+
+        // mcloud 通道：走中国移动官方接口
         String auth = c.optString("authorization", "");
         if (auth.isEmpty()) return "{\"ok\":false,\"message\":\"尚未配置令牌，请先在配置页写入令牌\"}";
         String uid = c.optString("userId", "");
@@ -394,7 +441,13 @@ public final class Core {
             String key = c.optString("apiKey", "");
             if (!key.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + key);
             JSONObject req = new JSONObject();
-            req.put("model", c.optString("model", ""));
+            // custom 通道：用上游模型名，别把中国移动模型名发给第三方（会报"模型不存在"）
+            String testModel = c.optString("model", "");
+            if ("custom".equals(c.optString("channel", ""))) {
+                String um = c.optString("upstreamModel", "");
+                if (!um.isEmpty()) testModel = um;
+            }
+            req.put("model", testModel);
             req.put("stream", false);
             JSONArray msgs = new JSONArray();
             JSONObject m = new JSONObject();
@@ -432,9 +485,16 @@ public final class Core {
                 }
             }
             text = text.trim();
-            res.put("ok", !text.isEmpty());
+            // 有些上游把错误塞进正文（如「[上游错误] 鉴权失败」「userId 不一致」），不能误判为成功
+            String low = text.toLowerCase();
+            boolean looksError = low.contains("[上游错误]") || low.contains("鉴权失败")
+                || low.contains("authentication") || low.contains("invalid")
+                || low.contains("userid") || low.contains("错误") || low.contains("失败")
+                || low.contains("rate limit") || low.contains("overload") || low.contains("unauthorized");
+            res.put("ok", !text.isEmpty() && !looksError);
             res.put("reply", text.substring(0, Math.min(500, text.length())));
-            res.put("message", text.isEmpty() ? "收到响应但未提取到正文" : "连通正常");
+            res.put("message", text.isEmpty() ? "收到响应但未提取到正文"
+                : (looksError ? "上游返回错误：" + text.substring(0, Math.min(160, text.length())) : "连通正常"));
             return res.toString();
         } catch (Exception e) {
             return "{\"ok\":false,\"latencyMs\":" + (System.currentTimeMillis() - t0)
