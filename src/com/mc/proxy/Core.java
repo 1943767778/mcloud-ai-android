@@ -258,10 +258,21 @@ public final class Core {
         if (auth.isEmpty()) return uid;
         try {
             String body = postJson("https://user-njs.yun.139.com/user/getUser", c, null, false, "{}");
-            JSONObject j = new JSONObject(body);
-            JSONObject data = j.optJSONObject("data");
-            String id = data != null ? data.optString("userDomainId", "") : "";
-            if (id.isEmpty()) id = j.optString("userDomainId", "");
+            // 【修复 userId 精度】19 位 userDomainId 必须当字符串抠出。
+            // 优先用文本正则（与 server.mjs extractUserIdFromText 一致），绝不经过任何数字类型；
+            // optString 仅作结构兼容兜底。这样 native 与 Node 两端解析结果完全一致，不再互相覆盖。
+            String id = "";
+            java.util.regex.Matcher um = java.util.regex.Pattern
+                    .compile("\"userDomainId\"\\s*:\\s*\"?([0-9]{10,25})\"?").matcher(body);
+            if (um.find()) id = um.group(1);
+            if (id.isEmpty()) {
+                try {
+                    JSONObject j = new JSONObject(body);
+                    JSONObject data = j.optJSONObject("data");
+                    id = data != null ? data.optString("userDomainId", "") : "";
+                    if (id.isEmpty()) id = j.optString("userDomainId", "");
+                } catch (Exception ignored) {}
+            }
             if (!id.isEmpty()) {
                 if (!id.equals(uid)) {
                     log("[userId] 与令牌不一致，按令牌校正: " + (uid.isEmpty() ? "(空)" : uid) + " -> " + id);

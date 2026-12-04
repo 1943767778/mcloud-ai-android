@@ -8,6 +8,7 @@
   var seq = 0, pending = {}, cfg = {};
   var logCursor = 0, refreshing = false, theme = 'dark';
   var models = [];
+  var authEnabled = false; // 访问密钥校验开关：false 或 key 留空 => 免密（OpenAI 格式一致）
 
   /* ---------- 原生回调 ---------- */
   window.__native = function (id, raw) {
@@ -192,8 +193,15 @@
     $('#cfgHost').value = cfg.host || '127.0.0.1';
     $('#cfgPort').value = cfg.port || 8787;
     $('#cfgModel').value = cfg.model || '';
+    $('#cfgBaseUrl').value = cfg.baseUrl || '';
     $('#cfgApiKey').value = cfg.apiKey || '';
     $('#cfgAdmin').value = cfg.adminToken || '';
+    // 访问密钥开关
+    authEnabled = cfg.authEnabled !== false;
+    var authSw = $('#authSwitch'); if (authSw) authSw.classList.toggle('on', authEnabled);
+    var authLb = $('#authLabel'); if (authLb) authLb.textContent = authEnabled
+      ? '开启 · 客户端需带一致的 Bearer Key（Key 留空仍免密）'
+      : '关闭 · 免密访问，任何 Bearer 都能列模型/对话';
     // 模型通道（全渠道池：所有渠道默认全部启用，启用只由密钥配置决定）
     if (!Array.isArray(cfg.upstreams) || !cfg.upstreams.length) {
       // 首次：从内置数据源 + 自定义 API 生成完整渠道池
@@ -229,7 +237,9 @@
     cfg.host = $('#cfgHost').value.trim() || '127.0.0.1';
     cfg.port = parseInt($('#cfgPort').value, 10) || 8787;
     cfg.model = $('#cfgModel').value.trim();
+    cfg.baseUrl = $('#cfgBaseUrl').value.trim().replace(/\/+$/, '');
     cfg.apiKey = $('#cfgApiKey').value.trim();
+    cfg.authEnabled = !!authEnabled;
     cfg.adminToken = $('#cfgAdmin').value.trim();
     // 全渠道池：保存时同步整个池（按密钥自动启用），不再用单选 chosenChannel 覆盖
     cfg.upstreamBase = $('#cfgUpstreamBase').value.trim().replace(/\/+$/, '');
@@ -258,6 +268,15 @@
     $('#themeLabel').textContent = theme === 'light' ? '浅色 · 当前' : '深色 · 当前';
     cfg.theme = theme;
     if (hasNative) N.saveConfig(JSON.stringify(cfg));
+  });
+  // 访问密钥校验开关（只切换 UI 状态，点「保存配置」才持久化；与 OpenAI 格式一致：留空 Key 免密）
+  $('#authToggle').addEventListener('click', function () {
+    authEnabled = !authEnabled;
+    var sw = $('#authSwitch'); if (sw) sw.classList.toggle('on', authEnabled);
+    var lb = $('#authLabel'); if (lb) lb.textContent = authEnabled
+      ? '开启 · 客户端需带一致的 Bearer Key（Key 留空仍免密）'
+      : '关闭 · 免密访问，任何 Bearer 都能列模型/对话';
+    toast(authEnabled ? '已开启密钥校验（记得保存）' : '已关闭密钥校验 · 免密（记得保存）', 'ok');
   });
   // 令牌配置弹窗：网页抓取 / 手动粘贴 二选一
   $('#configToken').addEventListener('click', function () { openSheet('#tokenSheet', true); });
@@ -498,7 +517,37 @@
     loadModels(false);
   }
   $('#reloadModels').addEventListener('click', function () { loadModels(true); });
+  $('#benchAllModels').addEventListener('click', function () { benchAllModels(); });
   $('#modelSearch').addEventListener('input', function () { renderModels($('#modelSearch').value); });
+  // 一键测速：遍历所有渠道所有模型，给出延迟和失败原因
+  function benchAllModels() {
+    var btn = $('#benchAllModels'), box = $('#benchResult');
+    if (!box) return;
+    box.classList.add('show');
+    box.innerHTML = '<div class="bench-summary">正在逐个测速所有模型（真实对话请求），请稍候…</div>';
+    var oldTxt = btn.textContent; btn.disabled = true; btn.textContent = '测速中…';
+    api('GET', '/api/bench-models?limit=60&timeout=15', '').then(function (resp) {
+      btn.disabled = false; btn.textContent = oldTxt;
+      var d = (resp && resp.data) || resp || {};
+      if (!d.ok || !Array.isArray(d.results) || !d.results.length) {
+        box.innerHTML = '<div class="bench-summary"><span class="ui-bad">测速失败</span></div><div class="bench-row">' + esc(d.error || '无结果') + '</div>';
+        return;
+      }
+      var head = '<div class="bench-summary">共 ' + d.total + ' 个 · 成功 <span class="br-ok">' + d.okCount + '</span> · 失败 <span class="br-fail">' + d.failCount + '</span>'
+        + ' · 平均 ' + (d.avgMs || 0) + 'ms · 耗时 ' + Math.round((d.elapsedMs || 0) / 1000) + 's</div>';
+      var rows = d.results.map(function (r) {
+        return '<div class="bench-row"><div class="br-body"><div>' + (r.ok ? '<span class="br-ok">✓</span>' : '<span class="br-fail">✗</span>')
+          + ' <span class="br-name">' + esc(r.name || r.id) + '</span> <span class="br-lat">' + (r.ok ? esc(r.latencyMs) + 'ms' : '') + '</span></div>'
+          + (r.ok ? (r.preview ? '<div class="bench-row br-err">' + esc(r.preview) + '</div>' : '') : '<div class="br-err">' + esc(r.error || '失败') + '</div>')
+          + '</div></div>';
+      }).join('');
+      box.innerHTML = head + rows;
+      toast('测速完成：' + d.okCount + '/' + d.total + ' 可用', d.okCount > 0 ? 'ok' : 'bad');
+    }).catch(function (e) {
+      btn.disabled = false; btn.textContent = oldTxt;
+      box.innerHTML = '<div class="bench-summary"><span class="ui-bad">测速请求失败</span></div><div class="bench-row">' + esc(e.message) + '</div>';
+    });
+  }
   $$('[data-close]').forEach(function (b) {
     b.addEventListener('click', function () {
       var m = { model: '#modelSheet', token: '#tokenSheet', update: '#updateSheet' };

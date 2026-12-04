@@ -1,6 +1,6 @@
 /* 浏览器预览用的假原生桥：模拟网关进程、日志、配置、终端、独立通道与会话存储 */
 (function () {
-  var cfg = { host: '127.0.0.1', port: 8787, model: 'huoshan_deepseek_v4_1_flash', authorization: 'Basic cHJldmlldw==', userId: 'preview-user', adminToken: '', channel: 'pool' };
+  var cfg = { host: '127.0.0.1', port: 8787, baseUrl: 'https://ai.yun.139.com', model: 'huoshan_deepseek_v4_1_flash', authorization: 'Basic cHJldmlldw==', userId: 'preview-user', adminToken: '', apiKey: '', authEnabled: false, channel: 'pool' };
   // 预览：全渠道池示例（免Key直接启用，需Key未配暂不启用）；真机由 app.js 的 syncUpstreams 从数据源生成
   cfg.upstreams = [
     { id: 'kilo', name: 'Kilo 免费池', base: 'https://api.kilo.ai/api/openrouter', key: '', model: 'kilo-auto/free', keyless: true, enabled: true, builtin: true },
@@ -124,6 +124,16 @@
       if (path === '/v1/models') return cb(id, { type: 'result', status: 200, body: JSON.stringify({
         object: 'list', data: [{ id: 'deepseek-v4.1-flash' }, { id: 'qwen3.8-max' }]
       }) });
+      if (path.indexOf('/api/bench-models') === 0) {
+        var demo = [
+          { id: 'deepseek-v4.1-flash', name: '中国移动 · DeepSeek', channel: 'mcloud', ok: true, latencyMs: 812, preview: '正常' },
+          { id: 'kilo::liquid/lfm-3-1.7b:free', name: 'Kilo 免费池 · lfm-3', channel: 'kilo', ok: true, latencyMs: 1340, preview: '正常' },
+          { id: 'llm7::deepseek-chat', name: 'LLM7 · deepseek-chat', channel: 'llm7', ok: false, latencyMs: 3200, error: '429 请求过于频繁（预览模拟）' }
+        ];
+        return cb(id, { type: 'result', status: 200, body: JSON.stringify({
+          ok: true, total: demo.length, okCount: 2, failCount: 1, avgMs: 1076, minMs: 812, maxMs: 1340, elapsedMs: 5400, results: demo
+        }) });
+      }
       return cb(id, { type: 'result', status: 200, body: '{"ok":true}' });
     },
     chat: function (payload, id) {

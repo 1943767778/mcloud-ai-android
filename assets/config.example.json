@@ -1,7 +1,14 @@
 {
   "authorization": "",
+  "account": "",
+  "realToken": "",
+  "userId": "",
   "port": 8787,
   "host": "127.0.0.1",
+  "baseUrl": "https://ai.yun.139.com",
   "model": "huoshan_deepseek_v4_1_flash",
-  "adminToken": ""
+  "apiKey": "",
+  "authEnabled": false,
+  "adminToken": "",
+  "channel": "mcloud"
 }

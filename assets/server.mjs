@@ -54,6 +54,9 @@ function loadConfig() {
     host: process.env.HOST || f.host || '127.0.0.1',
     model: process.env.MCLOUD_MODEL || f.model || 'huoshan_deepseek_v4_1_flash',
     apiKey: process.env.PROXY_KEY || f.apiKey || '',
+    // 【密钥开关】显式可开可关：关闭 或 apiKey 留空 => 无需密钥（与 OpenAI 格式一致，
+    // 客户端随便填个 Bearer xxx 也能拿到 /v1/models，兼容强制要求填 key 的软件）。
+    authEnabled: f.authEnabled !== false,
     sourceChannel: String(f.sourceChannel || '101'),
     clientInfo:
       f.clientInfo || '||9|7.18.1|shell|shellVs|visitorId||android 13||||||',
@@ -87,6 +90,17 @@ const CFG = loadConfig();
 // ---------- 自动补全 userId ----------
 // 用户只需要提供 Authorization；account 能从令牌里解出来，
 // userId 用 user-njs 的 getUser 接口换（实测只凭 Authorization 就能拿到 userDomainId）。
+/**
+ * 【修复 userId 精度丢失】上游 userDomainId 是 19 位大整数（如 1039980168418909112），
+ * 超过 JS Number 安全上限 2^53。直接 r.json() 会被解析成 ...9000 这种丢精度的数，
+ * 写回 config.json 后与 Java 层 optString 解析的精确值互相覆盖 → 无限重启 / userId 反复横跳。
+ * 这里改为：取原始文本，用正则把 userDomainId 当「字符串」抠出来，全程不进 Number。
+ */
+function extractUserIdFromText(txt) {
+  // 同时兼容 "userDomainId":1039980168418909112 与 "userDomainId":"1039980168418909112"
+  const m = /"userDomainId"\s*:\s*"?([0-9]{10,25})"?/.exec(txt || '');
+  return m ? m[1] : '';
+}
 async function fetchUserIdFromToken(auth) {
   const r = await fetch('https://user-njs.yun.139.com/user/getUser', {
     method: 'POST',
@@ -98,7 +112,11 @@ async function fetchUserIdFromToken(auth) {
     },
     body: '{}',
   });
-  const j = await r.json().catch(() => null);
+  const txt = await r.text();
+  const id = extractUserIdFromText(txt);
+  if (id) return id; // 文本正则优先，保证大整数精度
+  // 兜底：极端情况下字段结构不同，才退回 JSON 解析
+  const j = await Promise.resolve().then(() => { try { return JSON.parse(txt); } catch { return null; } });
   return String(j?.data?.userDomainId || '');
 }
 function persistConfig(patch) {
@@ -3792,7 +3810,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(204, cors());
       return res.end();
     }
-    if (CFG.apiKey && !isAuth(req)) return bad(res, 401, 'invalid proxy api key', 'authentication_error');
+    if (CFG.authEnabled && CFG.apiKey && !isAuth(req)) return bad(res, 401, 'invalid proxy api key', 'authentication_error');
 
     if (p === '/' || p === '/health') {
       const payload = {
@@ -3802,6 +3820,9 @@ const server = http.createServer(async (req, res) => {
         authorizationConfigured: !!CFG.authorization,
         tokenExpiresAt: parseAuthorization(CFG.authorization)?.expiresAt || null,
         userIdConfigured: !!CFG.userId,
+        authEnabled: !!(CFG.authEnabled && CFG.apiKey),
+        port: CFG.port,
+        host: CFG.host,
         baseUrl: CFG.baseUrl,
         model: CFG.model,
         channel: CFG.channel,
@@ -3847,6 +3868,123 @@ const server = http.createServer(async (req, res) => {
         clearTimeout(timer);
         return json(res, 200, { ok: false, error: e.name === 'AbortError' ? '超时（>12s）' : e.message, latencyMs: Date.now() - t0 });
       }
+    }
+
+    // ===== 【一键测速全部模型】=====
+    // 遍历所有渠道的所有模型，逐个发最小真实对话请求，给出延迟与失败原因。
+    // 前端调用：GET /api/bench-models?limit=60&timeout=15
+    // 实现要点：
+    //   - 枚举：mcloud=可用列表+内置表；pool=每个启用渠道 /models；custom=上游 /models。
+    //   - 统一经本地 /v1/chat/completions，用 model id（含 "渠道id::" 前缀）路由，
+    //     这样能复用现有切模型/透传/错误识别逻辑，测的就是客户端实际会走的路径。
+    //   - mcloud 切模型是账号级串行操作，并发会互相干扰 → mcloud 用并发 1；外部渠道并发 4。
+    if (p === '/api/bench-models') {
+      const limit = Math.max(1, Math.min(120, Number(u.searchParams.get('limit')) || 60));
+      const timeoutMs = Math.max(4000, Math.min(30000, Number(u.searchParams.get('timeout')) || 15)) * 1000;
+      const started = Date.now();
+
+      // 1) 枚举待测模型 [{ id, channel, name }]
+      let targets = [];
+      const seen = new Set();
+      const add = (id, channel, name) => {
+        if (!id || seen.has(id)) return;
+        seen.add(id); targets.push({ id, channel, name: name || id });
+      };
+      if (isPoolMode()) {
+        const pools = activeUpstreams();
+        const chunks = await Promise.all(pools.map(async (up) => {
+          try {
+            const h = up.key ? { authorization: 'Bearer ' + up.key } : {};
+            const r = await fetch(up.base.replace(/\/+$/, '') + '/models', { headers: h, signal: AbortSignal.timeout(12000) });
+            const j = await r.json().catch(() => ({}));
+            const arr = Array.isArray(j) ? j : (j.data || j.models || []);
+            return arr.slice(0, 40).map((m) => ({ id: up.id + '::' + m.id, channel: up.id, name: (up.name || up.id) + ' · ' + m.id }));
+          } catch (e) { return []; }
+        }));
+        chunks.flat().forEach((x) => add(x.id, x.channel, x.name));
+      } else if (CFG.channel === 'custom') {
+        // 自定义通道：优先上游 /models，失败则用配置里的单个模型
+        let got = false;
+        if (CFG.upstreamBase) {
+          try {
+            const h = CFG.upstreamKey ? { authorization: 'Bearer ' + CFG.upstreamKey } : {};
+            const r = await fetch(CFG.upstreamBase.replace(/\/+$/, '') + '/models', { headers: h, signal: AbortSignal.timeout(12000) });
+            const j = await r.json().catch(() => ({}));
+            const arr = Array.isArray(j) ? j : (j.data || j.models || []);
+            arr.slice(0, 40).forEach((m) => add(m.id, 'custom', m.id));
+            got = arr.length > 0;
+          } catch (e) {}
+        }
+        if (!got && CFG.upstreamModel) add(CFG.upstreamModel, 'custom', CFG.upstreamModel);
+      } else {
+        // 中国移动：本账号可用列表优先，其次内置表
+        try {
+          const c = await fetchModelConfig();
+          (c.modelList || []).forEach((m) => add(m.modelType, 'mcloud', m.description || m.modelType));
+        } catch (e) {}
+        MODELS.forEach((m) => add(m.code, 'mcloud', m.name));
+      }
+      targets = targets.slice(0, limit);
+      if (!targets.length) return json(res, 200, { ok: false, error: '未枚举到任何模型（请检查渠道是否启用/密钥是否有效）', results: [] });
+
+      // 2) 单个模型测速：经本地网关发非流式最小请求
+      const testOne = async (t) => {
+        const t0 = Date.now();
+        const ac = new AbortController();
+        const timer = setTimeout(() => { try { ac.abort(); } catch {} }, timeoutMs);
+        try {
+          const r = await fetch('http://' + CFG.host + ':' + CFG.port + '/v1/chat/completions', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ model: t.id, messages: [{ role: 'user', content: '只回复两个字：正常' }], stream: false, max_tokens: 16 }),
+            signal: ac.signal,
+          });
+          const txt = await r.text();
+          let j = null; try { j = JSON.parse(txt); } catch {}
+          const first = j?.choices?.[0];
+          const content = String(first?.message?.content || first?.message?.reasoning || '').trim();
+          const errMsg = j?.error?.message || (typeof j?.error === 'string' ? j.error : '');
+          const errMark = /\[上游错误\]|鉴权失败|authentication|invalid.*(token|key|model)|overload|rate.?limit|参数错误|01000001|错误|失败/i;
+          const latencyMs = Date.now() - t0;
+          if (!r.ok || errMsg || (content && errMark.test(content))) {
+            const reason = errMsg || (content ? content.slice(0, 120) : ('HTTP ' + r.status + ' · ' + txt.slice(0, 100)));
+            return { ...t, ok: false, latencyMs, error: String(reason).slice(0, 160) };
+          }
+          if (!content) return { ...t, ok: false, latencyMs, error: '响应正文为空（HTTP ' + r.status + '）' };
+          return { ...t, ok: true, latencyMs, preview: content.slice(0, 40) };
+        } catch (e) {
+          const reason = e.name === 'AbortError' ? ('超时（>' + Math.round(timeoutMs / 1000) + 's）') : e.message;
+          return { ...t, ok: false, latencyMs: Date.now() - t0, error: String(reason).slice(0, 160) };
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      // 3) 并发执行：mcloud 串行（账号级切模型），外部渠道并发 4
+      const results = new Array(targets.length);
+      if (CFG.channel === 'mcloud' && targets[0]?.channel === 'mcloud') {
+        for (let i = 0; i < targets.length; i++) results[i] = await testOne(targets[i]);
+      } else {
+        let cursor = 0;
+        const worker = async () => {
+          while (cursor < targets.length) {
+            const i = cursor++;
+            results[i] = await testOne(targets[i]);
+          }
+        };
+        await Promise.all([worker(), worker(), worker(), worker()]);
+      }
+      const okCount = results.filter((x) => x && x.ok).length;
+      const okLat = results.filter((x) => x && x.ok).map((x) => x.latencyMs).sort((a, b) => a - b);
+      return json(res, 200, {
+        ok: true,
+        total: results.length, okCount, failCount: results.length - okCount,
+        avgMs: okLat.length ? Math.round(okLat.reduce((a, b) => a + b, 0) / okLat.length) : 0,
+        minMs: okLat.length ? okLat[0] : 0,
+        maxMs: okLat.length ? okLat[okLat.length - 1] : 0,
+        elapsedMs: Date.now() - started,
+        results,
+      });
     }
 
     // 本地设置页：手机打开 http://127.0.0.1:8787/setup，把抓到的任意文本粘进去即可。
@@ -4861,14 +4999,21 @@ function isAuth(req) {
   return v === CFG.apiKey || Buffer.from(v, 'base64').toString() === CFG.apiKey;
 }
 
-// 启动即同步一次模型清单；失败不影响服务，后续请求会再试。
-refreshUpstreamModels(true).catch(() => {});
-// 启动时若只给了 Authorization，自动补齐 userId（不阻塞监听）
-ensureUserId().catch(() => {});
+// 【修复 userId 反复横跳】启动先用令牌精确校验/校正 userId，再拉模型清单、再打印最终值。
+// 关键：旧版用 r.json() 把 19 位 userDomainId 读成 Number 丢精度（...9112→...9000），
+// 又 persistConfig 写回 config.json，与 native 层的精确值互相覆盖 → 无限重启。
+// 现在 fetchUserIdFromToken 走文本正则取字符串，两方解析结果一致，循环消除。
+// 不阻塞监听：ensureUserId 完成后再刷新模型 + 打印校正后的 userId。
+ensureUserId().then((uid) => {
+  console.log(`  userId: ${uid || '❌ 未配置'}（令牌精确校验后）`);
+  refreshUpstreamModels(true).catch(() => {});
+}).catch(() => {
+  console.log(`  userId: ${CFG.userId || '❌ 未配置'}`);
+  refreshUpstreamModels(true).catch(() => {});
+});
 server.listen(CFG.port, CFG.host, () => {
   console.log(`mcloud-ai-proxy v2 on http://${CFG.host}:${CFG.port}`);
   console.log(`  auth  : ${CFG.authorization ? '已配置' : '❌ 缺 account/realToken'}`);
-  console.log(`  userId: ${CFG.userId || '❌ 未配置'}`);
   console.log(`  base  : ${CFG.baseUrl}`);
   console.log(`  model : ${CFG.model}`);
   console.log(`  openai: http://${CFG.host}:${CFG.port}/v1`);

@@ -1,9 +1,9 @@
 {
-  "versionCode": 12,
-  "versionName": "2.9.0",
-  "changelog": "v2.9.0 三项修复：\n1. userId 不一致：以令牌解析的 userDomainId 为唯一准绳，启动/写令牌/轮询/诊断时一律校正错误 userId\n2. Kilo 报 Failed to connect to /127.0.0.1:8787：原生增加网关就绪探测(waitForGateway)，保存配置后等端口真正监听再测试；去掉双重重启竞态\n3. 全部渠道并行启用：免Key池直接生效、配Key渠道自动生效，按模型前缀(kilo::等)精确路由；/v1/models 聚合全部渠道；新增全渠道池UI(按密钥自动判定启用)",
+  "versionCode": 13,
+  "versionName": "3.0.0",
+  "changelog": "v3.0.0 四项更新：\n1. 彻底修复 userId 反复横跳：19 位 userDomainId 在 JS Number 里精度丢失(...9112→...9000)，Node/native/抓包三方改为文本正则按字符串提取，解析结果一致，无限重启消除；中国移动模型列表随之恢复\n2. API 配置可修改：监听地址、端口、上游 baseUrl 均可编辑，改后自动重启生效\n3. 密钥开关：可开可关；留空 Key=免密(与 OpenAI 格式一致)，兼容强制填 Key 才能列模型的软件\n4. 一键测速全部模型：遍历所有渠道所有模型真实请求，逐项给出延迟与失败原因",
   "apkUrl": "https://github.com/1943767778/mcloud-ai-android/releases/latest/download/MCloudAI.apk",
-  "apkSize": 35440241,
-  "publishedAt": "2026-12-04",
-  "sha256": "ffd85a698f1f8bfcd7dd88a658e41f5f3d7b5ae7a8499c0e271d8fa2b534b939"
+  "apkSize": 35444337,
+  "publishedAt": "2026-12-05",
+  "sha256": "4a9a43d00d3f1d4ca6c9e659a3afc064405593523ee093a2fe33ac80d0c40481"
 }

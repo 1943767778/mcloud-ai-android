@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#0A0D14">
 <title>王靖博网关</title>
-<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="style.css">
 </head>
 <body data-theme="dark">
 
@@ -146,13 +146,19 @@
         </div>
 
         <div class="group">
-          <div class="group-title"><svg><use href="#i-slider"/></svg>代理参数</div>
-          <label class="field"><span>监听地址 host</span><input id="cfgHost" type="text" spellcheck="false"></label>
-          <label class="field"><span>端口 port</span><input id="cfgPort" type="number" spellcheck="false"></label>
+          <div class="group-title"><svg><use href="#i-slider"/></svg>API / 代理参数（均可修改）</div>
+          <label class="field"><span>监听地址 host</span><input id="cfgHost" type="text" spellcheck="false" placeholder="127.0.0.1"></label>
+          <label class="field"><span>监听端口 port</span><input id="cfgPort" type="number" spellcheck="false" placeholder="8787"></label>
+          <label class="field"><span>上游接口地址 baseUrl（中国移动）</span><input id="cfgBaseUrl" type="text" spellcheck="false" placeholder="https://ai.yun.139.com"></label>
           <label class="field"><span>默认模型 model</span><input id="cfgModel" type="text" spellcheck="false"></label>
-          <label class="field"><span>API Key（可选）</span><input id="cfgApiKey" type="text" spellcheck="false" placeholder="设置后所有路由需 Bearer"></label>
+          <button id="authToggle" class="row-btn" type="button">
+            <span><strong>启用访问密钥校验</strong><small id="authLabel">关闭 · 留空密钥即可免密访问</small></span>
+            <span class="switch" id="authSwitch"><i></i></span>
+          </button>
+          <label class="field"><span>API Key（留空 = 无需密钥，与 OpenAI 格式一致）</span><input id="cfgApiKey" type="text" spellcheck="false" placeholder="留空则任何 Bearer 都能列模型/对话"></label>
+          <p class="usage-tip" style="margin:2px 0 10px">部分第三方软件「必须填 Key 才能获取模型列表」——把密钥校验关闭或留空 Key，软件里随便填一个 Key 也能正常使用。开启校验后，客户端需带上与此一致的 Bearer Key。</p>
           <label class="field"><span>Admin Token（可选）</span><input id="cfgAdmin" type="text" spellcheck="false"></label>
-          <button id="saveCfg" class="primary-btn" type="button"><svg><use href="#i-check"/></svg>保存配置</button>
+          <button id="saveCfg" class="primary-btn" type="button"><svg><use href="#i-check"/></svg>保存配置（修改端口后自动重启）</button>
         </div>
 
         <div class="group">
@@ -166,7 +172,7 @@
 
         <div class="group" id="updateGroup">
           <div class="group-title"><svg><use href="#i-refresh"/></svg>自动更新</div>
-          <div class="update-status" id="updateStatus">当前版本 v2.2.0</div>
+          <div class="update-status" id="updateStatus">当前版本 v3.0.0</div>
           <div class="row2">
             <button id="checkUpdate" class="soft-btn" type="button"><svg><use href="#i-refresh"/></svg>检查更新</button>
             <button id="benchProxy" class="soft-btn" type="button"><svg><use href="#i-bolt"/></svg>测速节点</button>
@@ -185,7 +191,7 @@
             <span><strong>主题模式</strong><small id="themeLabel">深色 · 当前</small></span>
             <span class="switch"><i></i></span>
           </button>
-          <div class="about-row"><span>应用版本</span><strong id="verText">2.2.0</strong></div>
+          <div class="about-row"><span>应用版本</span><strong id="verText">3.0.0</strong></div>
           <div class="about-row"><span>运行时</span><strong id="archText">—</strong></div>
           <p class="disclaimer">自带 Node.js 运行时与 server.mjs，无需安装 Termux。令牌等同于账号凭据，请妥善保管。</p>
         </div>
@@ -314,10 +320,12 @@
     <input id="modelSearch" class="model-search" type="text" placeholder="搜索模型名 / ID…" spellcheck="false">
     <div class="pick-actions-mini">
       <button id="reloadModels" class="mini-btn" type="button"><svg><use href="#i-refresh"/></svg>刷新</button>
+      <button id="benchAllModels" class="mini-btn" type="button"><svg><use href="#i-bolt"/></svg>一键测速</button>
       <button id="pickAll" class="mini-btn" type="button">全选</button>
       <button id="pickNone" class="mini-btn" type="button">全不选</button>
       <button id="pickSave" class="mini-btn primary" type="button">保存勾选</button>
     </div>
+    <div id="benchResult" class="bench-result"></div>
     <div id="modelList" class="model-list"><div class="loading">加载中…</div></div>
   </div>
 </div>
