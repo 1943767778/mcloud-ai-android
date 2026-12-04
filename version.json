@@ -3,6 +3,6 @@
   "versionName": "2.1.0",
   "changelog": "首个支持自动更新的版本：\n- 模型列表独立通道获取\n- 会话历史持久化\n- 消息编辑与删除\n- 内置多代理自动测速选优",
   "apkUrl": "https://github.com/1943767778/mcloud-ai-android/releases/latest/download/MCloudAI.apk",
-  "apkSize": 35651584,
+  "apkSize": 35415665,
   "publishedAt": "2026-12-04"
 }
