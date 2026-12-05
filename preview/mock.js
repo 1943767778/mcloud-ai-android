@@ -104,10 +104,11 @@
     startService: function () { lines.push('[engine] 后台常驻已开启'); },
     stopService: function () {},
     status: function () {
-      return JSON.stringify({ running: running, host: cfg.host, port: cfg.port, model: cfg.model,
+      return JSON.stringify({ running: running, host: cfg.host, lanEnabled: cfg.host === '0.0.0.0', port: cfg.port, model: cfg.model,
         configured: !!cfg.authorization, userIdConfigured: !!cfg.userId, account: '138****0000',
         expiry: '2026-12-11 14:00', uptime: running ? Date.now() - startAt : 0, logCount: lines.length });
     },
+    getLanIp: function () { return '192.168.1.100'; },
     logs: function (from) { return JSON.stringify({ lines: lines.slice(from), next: lines.length }); },
     clearLogs: function () { lines = []; },
     exec: function (cmd) { return '$ ' + cmd + '\n（预览模式：命令未真正执行）\n'; },
@@ -125,9 +126,12 @@
         object: 'list', data: [{ id: 'deepseek-v4.1-flash' }, { id: 'qwen3.8-max' }]
       }) });
       if (path.indexOf('/api/chat-probe') === 0) {
-        return cb(id, { type: 'result', status: 200, body: JSON.stringify({
-          ok: true, model: cfg.model, firstTokenMs: 320, latencyMs: 620, reply: '我是混元，一个由腾讯开发的AI助手。', error: ''
-        }) });
+        var mm = path.match(/[?&]model=([^&]+)/);
+        var model = mm ? decodeURIComponent(mm[1]) : cfg.model;
+        var bad = /pro|paid|glm_5_2/i.test(model);
+        return cb(id, { type: 'result', status: 200, body: JSON.stringify(bad
+          ? { ok: false, model: model, firstTokenMs: 0, latencyMs: 20000, reply: '', error: '首字超时（>20s 无输出）' }
+          : { ok: true, model: model, firstTokenMs: 320, latencyMs: 620, reply: '我是混元，一个由腾讯开发的AI助手。', error: '' }) });
       }
       if (path.indexOf('/api/bench-models') === 0) {
         var demo = [

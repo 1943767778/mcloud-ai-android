@@ -436,6 +436,38 @@ public final class Core {
         }
     }
 
+    /** 获取设备在当前 Wi-Fi 下的局域网 IPv4（优先 WifiManager，回退枚举网卡）。
+     *  用于开启「允许局域网访问」后展示 http://IP:port 链接。 */
+    public static String lanIp() {
+        try {
+            android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager)
+                    app.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null) {
+                int ip = wm.getConnectionInfo().getIpAddress();
+                if (ip != 0) {
+                    return String.format(java.util.Locale.US, "%d.%d.%d.%d",
+                            ip & 0xff, (ip >> 8) & 0xff, (ip >> 16) & 0xff, (ip >> 24) & 0xff);
+                }
+            }
+        } catch (Exception ignored) {}
+        try {
+            java.util.Enumeration<java.net.NetworkInterface> nis = java.net.NetworkInterface.getNetworkInterfaces();
+            while (nis != null && nis.hasMoreElements()) {
+                java.net.NetworkInterface ni = nis.nextElement();
+                if (ni.isLoopback() || !ni.isUp()) continue;
+                java.util.Enumeration<java.net.InetAddress> addrs = ni.getInetAddresses();
+                while (addrs.hasMoreElements()) {
+                    java.net.InetAddress a = addrs.nextElement();
+                    if (a instanceof java.net.Inet4Address && !a.isLoopbackAddress()) {
+                        String h = a.getHostAddress();
+                        if (h != null && !h.startsWith("169.254")) return h;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
     /** 等待本地网关真正就绪（node 进程启动到监听端口需要数百毫秒）。
      *  isRunning() 只看进程非空，不能代表端口可连——这正是「Failed to connect to /127.0.0.1:8787」的根因。
      *  @return true=端口可连；false=超时仍未就绪 */

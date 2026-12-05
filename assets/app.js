@@ -9,6 +9,9 @@
   var logCursor = 0, refreshing = false, theme = 'dark';
   var models = [];
   var authEnabled = false; // 访问密钥校验开关：false 或 key 留空 => 免密（OpenAI 格式一致）
+  var lanEnabled = false;  // 允许局域网访问：开启后网关绑定 0.0.0.0 并展示局域网链接
+  var benchResults = {};   // 测速结果按模型 id 存，直接内联显示在每个模型卡片里
+  var benchRunning = false;
 
   /* ---------- 原生回调 ---------- */
   window.__native = function (id, raw) {
@@ -87,7 +90,8 @@
   function refreshStatus() {
     if (refreshing) return; refreshing = true;
     var st = runtimeStatus();
-    var addr = (st.host || '127.0.0.1') + ':' + (st.port || 8787);
+    // 本机地址始终显示 127.0.0.1（局域网绑定 0.0.0.0 时不下发这个内部地址）
+    var addr = '127.0.0.1:' + (st.port || 8787);
     $('#heroAddr').textContent = addr;
     $('#statPort').textContent = st.port || '—';
     $('#statModel').textContent = st.model || '默认';
@@ -106,6 +110,18 @@
     var btn = $('#powerBtn');
     btn.classList.toggle('stop', !!st.running);
     btn.innerHTML = '<svg><use href="#' + (st.running ? 'i-stop' : 'i-play') + '"/></svg><span>' + (st.running ? '停止代理' : '启动代理') + '</span>';
+    // 局域网链接：仅在开启「允许局域网访问」且代理运行中展示
+    var lanBox = $('#lanBox');
+    if (lanBox) {
+      var showLan = !!st.running && st.lanEnabled === true;
+      lanBox.style.display = showLan ? '' : 'none';
+      if (showLan) {
+        var lanIp = (hasNative && typeof N.getLanIp === 'function') ? N.getLanIp() : '192.168.1.100';
+        var lanAddr = 'http://' + (lanIp || '<设备IP>') + ':' + (st.port || 8787);
+        $('#lanLink').textContent = lanAddr;
+        $('#lanLink').href = lanAddr;
+      }
+    }
 
     api('GET', '/health', '').then(function () {
       status(st.running ? 'online' : '', st.running ? '运行中 · 已连接' : '服务可访问');
@@ -188,10 +204,18 @@
   function loadConfig() {
     try { cfg = hasNative ? JSON.parse(N.getConfig()) : { host: '127.0.0.1', port: 8787, model: 'huoshan_deepseek_v4_1_flash' }; }
     catch (e) { cfg = {}; }
-    // 监听地址固化为本机，不接受配置里的旧值（防误改导致无法连接）
-    cfg.host = '127.0.0.1';
-    $('#cfgHost').value = '127.0.0.1';
+    // 监听地址由「允许局域网访问」开关决定；host 输入框已隐藏
+    // 本机始终可通过 127.0.0.1 访问，开启局域网时网关额外绑定 0.0.0.0
+    if (cfg.lanEnabled === true) cfg.host = '0.0.0.0';
+    else { cfg.host = '127.0.0.1'; delete cfg.lanEnabled; }
+    lanEnabled = cfg.host === '0.0.0.0';
+    var cfgHost = $('#cfgHost'); if (cfgHost) cfgHost.value = cfg.host;
     $('#cfgPort').value = cfg.port || 8787;
+    // 局域网访问开关
+    var lanSw = $('#lanSwitch'); if (lanSw) lanSw.classList.toggle('on', lanEnabled);
+    var lanLb = $('#lanLabel'); if (lanLb) lanLb.textContent = lanEnabled
+      ? '开启 · 同一局域网设备可访问本机代理'
+      : '关闭 · 仅本机 127.0.0.1 可访问';
     // 默认模型：按钮展示，名称从模型列表解析
     var mn = $('#cfgModelName'); if (mn) mn.textContent = cfg.model ? prettyModel(cfg.model) + '（' + cfg.model + '）' : '点击选择…';
     $('#cfgBaseUrl').value = cfg.baseUrl || '';
@@ -220,7 +244,9 @@
     }
   }
   $('#saveCfg').addEventListener('click', function () {
-    cfg.host = '127.0.0.1'; // 监听地址固化
+    // 监听地址由开关决定：开启局域网 => 0.0.0.0（含 127.0.0.1），否则仅本机
+    if (lanEnabled) { cfg.host = '0.0.0.0'; cfg.lanEnabled = true; }
+    else { cfg.host = '127.0.0.1'; delete cfg.lanEnabled; }
     cfg.port = parseInt($('#cfgPort').value, 10) || 8787;
     // cfg.model 由模型抽屉选择，不从输入框读取
     cfg.baseUrl = $('#cfgBaseUrl').value.trim().replace(/\/+$/, '');
@@ -262,6 +288,24 @@
       ? '开启 · 客户端需带一致的 Bearer Key（Key 留空仍免密）'
       : '关闭 · 免密访问，任何 Bearer 都能列模型/对话';
     toast(authEnabled ? '已开启密钥校验（记得保存）' : '已关闭密钥校验 · 免密（记得保存）', 'ok');
+  });
+  // 局域网访问开关（只切换 UI，点「保存配置」才持久化；开启后网关绑定 0.0.0.0）
+  var lanToggle = $('#lanToggle');
+  if (lanToggle) lanToggle.addEventListener('click', function () {
+    lanEnabled = !lanEnabled;
+    var sw = $('#lanSwitch'); if (sw) sw.classList.toggle('on', lanEnabled);
+    var lb = $('#lanLabel'); if (lb) lb.textContent = lanEnabled
+      ? '开启 · 同一局域网设备可访问本机代理'
+      : '关闭 · 仅本机 127.0.0.1 可访问';
+    toast(lanEnabled ? '已开启局域网访问（记得保存并重启代理）' : '已关闭局域网访问（记得保存）', 'ok');
+  });
+  // 复制局域网链接
+  var copyLan = $('#copyLan'); if (copyLan) copyLan.addEventListener('click', function () {
+    var a = $('#lanLink'); if (!a) return;
+    var url = a.textContent;
+    if (hasNative && typeof N.copy === 'function') N.copy(url);
+    else if (navigator.clipboard) navigator.clipboard.writeText(url);
+    toast('局域网地址已复制', 'ok');
   });
   // 令牌配置弹窗：网页抓取 / 手动粘贴 二选一
   $('#configToken').addEventListener('click', function () { openSheet('#tokenSheet', true); });
@@ -506,39 +550,57 @@
   // 配置页「默认模型」按钮：点击弹出模型抽屉选择
   var cfgModelBtn = $('#cfgModel'); if (cfgModelBtn) cfgModelBtn.addEventListener('click', function () { showModelSheet(); });
   $('#modelSearch').addEventListener('input', function () { renderModels($('#modelSearch').value); });
-  // 一键测速：遍历「本账号可用」的所有模型，流式测首字耗时（与单模型测试口径一致）
+  // 一键测速：逐个模型调用 /api/chat-probe（与「开始测试」完全同一接口，规避长请求被原生层超时切断），
+  // 严格串行；每个模型的结果就地写进它自己的卡片行，顶部只保留进度/汇总。
   function benchAllModels() {
     var btn = $('#benchAllModels'), box = $('#benchResult');
-    if (!box) return;
-    box.classList.add('show');
-    box.innerHTML = '<div class="ui-meta">正在逐个测速所有可用模型（发送「用一句话介绍你自己」，首字超时 20 秒）…</div>';
+    if (!box || benchRunning) return;
+    var targets = models.filter(function (m) { return m.id && m.available !== false; });
+    if (!targets.length) { toast('没有可测的模型（先刷新模型列表）', 'bad'); return; }
+    benchRunning = true;
     var oldTxt = btn.textContent; btn.disabled = true; btn.textContent = '测速中…';
-    api('GET', '/api/bench-models?limit=60', '').then(function (resp) {
-      btn.disabled = false; btn.textContent = oldTxt;
-      var d = (resp && resp.data) || resp || {};
-      if (!d.ok || !Array.isArray(d.results) || !d.results.length) {
-        box.innerHTML = '<div class="ui-title"><span class="ui-bad">✕ 测速失败</span></div><div class="ui-changelog">' + esc(d.error || '无结果（请检查令牌配置）') + '</div>';
-        return;
-      }
-      // 汇总卡片：与「开始测试」同款 ui-title/ui-changelog 样式
-      var head = '<div class="ui-title"><span class="' + (d.okCount > 0 ? 'ui-ok' : 'ui-bad') + '">' + (d.okCount > 0 ? '✓' : '✕') + ' 测速完成</span>'
-        + ' <span class="ui-meta">共 ' + d.total + ' 个 · 成功 <span class="ui-ok">' + d.okCount + '</span> · 失败 <span class="ui-bad">' + d.failCount + '</span></span></div>'
-        + '<div class="ui-changelog">平均首字 <b>' + (d.avgFirstMs || 0) + ' ms</b> · 平均总耗时 ' + (d.avgMs || 0) + ' ms · 用时 ' + Math.round((d.elapsedMs || 0) / 1000) + 's</div>';
-      // 每个模型一张小卡片，成功显示首字耗时+总耗时，失败显示原因
-      var rows = d.results.map(function (r) {
-        var name = esc(r.name || r.id);
-        if (r.ok) {
-          return '<div class="ui-changelog"><span class="ui-ok">✓</span> <b>' + name + '</b>　首字 <b>' + esc(r.firstTokenMs || 0)
-            + ' ms</b> · 总耗时 ' + esc(r.latencyMs || 0) + ' ms' + (r.preview ? '<br><span class="ui-meta">' + esc(r.preview) + '</span>' : '') + '</div>';
-        }
-        return '<div class="ui-changelog"><span class="ui-bad">✗</span> <b>' + name + '</b>　<span class="ui-bad">' + esc(r.error || '失败') + '</span></div>';
-      }).join('');
-      box.innerHTML = head + rows;
-      toast('测速完成：' + d.okCount + '/' + d.total + ' 可用 · 平均首字 ' + (d.avgFirstMs || 0) + 'ms', d.okCount > 0 ? 'ok' : 'bad');
-    }).catch(function (e) {
-      btn.disabled = false; btn.textContent = oldTxt;
-      box.innerHTML = '<div class="ui-title"><span class="ui-bad">✕ 测速请求失败</span></div><div class="ui-changelog">' + esc(e.message || '请求失败（超时或网关未就绪）') + '</div>';
-    });
+    box.classList.add('show');
+    var okCount = 0, firstSum = 0, firstN = 0, totalSum = 0, i = 0, t0 = Date.now();
+    function progress() {
+      box.innerHTML = '<div class="ui-title"><span class="ui-ok">⏳ 正在逐个测速</span>'
+        + ' <span class="ui-meta">' + i + ' / ' + targets.length + ' · 每个结果实时显示在下方对应模型卡片里</span></div>'
+        + '<div class="ui-changelog">流式请求「用一句话介绍你自己」，测首字输出耗时（TTFT）· 首字超时 20 秒 · 严格串行</div>';
+    }
+    progress();
+    function finish() {
+      benchRunning = false; btn.disabled = false; btn.textContent = oldTxt;
+      var avgFirst = firstN ? Math.round(firstSum / firstN) : 0;
+      var avgMs = okCount ? Math.round(totalSum / okCount) : 0;
+      box.innerHTML = '<div class="ui-title"><span class="' + (okCount > 0 ? 'ui-ok' : 'ui-bad') + '">'
+        + (okCount > 0 ? '✓' : '✕') + ' 测速完成</span> <span class="ui-meta">共 ' + targets.length
+        + ' 个 · 成功 <span class="ui-ok">' + okCount + '</span> · 失败 <span class="ui-bad">' + (targets.length - okCount) + '</span></span></div>'
+        + '<div class="ui-changelog">平均首字 <b>' + avgFirst + ' ms</b> · 平均总耗时 ' + avgMs + ' ms · 用时 '
+        + Math.round((Date.now() - t0) / 1000) + 's。各模型速度与失败原因见下方对应卡片。</div>';
+      toast('测速完成：' + okCount + '/' + targets.length + ' 可用 · 平均首字 ' + avgFirst + 'ms', okCount > 0 ? 'ok' : 'bad');
+    }
+    function step() {
+      if (i >= targets.length) { finish(); return; }
+      var id = targets[i++].id;
+      progress();
+      benchResults[id] = { state: 'running' };
+      refreshBenchSlot(id);
+      api('GET', '/api/chat-probe?model=' + encodeURIComponent(id), '').then(function (resp) {
+        var r = (resp && resp.data) || resp || {};
+        benchResults[id] = {
+          ok: !!r.ok, firstTokenMs: r.firstTokenMs || 0, latencyMs: r.latencyMs || 0,
+          preview: (r.reply || '').slice(0, 20), error: r.error || ''
+        };
+        if (r.ok) { okCount++; firstSum += r.firstTokenMs || 0; if (r.firstTokenMs) firstN++; totalSum += r.latencyMs || 0; }
+        else console.warn('[测速失败] ' + id + '：' + (r.error || '未知错误'));
+      }).catch(function (e) {
+        benchResults[id] = { ok: false, error: e.message || '请求失败（网关未就绪）', latencyMs: 0 };
+        console.warn('[测速失败] ' + id + '：' + (e.message || '请求失败'));
+      }).then(function () {
+        refreshBenchSlot(id);
+        setTimeout(step, 0); // 严格串行：一个完成再测下一个
+      });
+    }
+    step();
   }
   $$('[data-close]').forEach(function (b) {
     b.addEventListener('click', function () {
@@ -593,6 +655,23 @@
     var m = s.match(/^([a-z]+)[-_]/i);
     return m ? m[1] : '其他';
   }
+  // 单个模型卡片内的测速结果区：与「一键测速」共用 /api/chat-probe，结果就近显示
+  function benchSlotHtml(id) {
+    var r = benchResults[id];
+    if (!r) return '';
+    if (r.state === 'running') return '<span class="bench-run">⏳ 正在测速…</span>';
+    if (r.ok) return '<span class="bench-ok">✓ 流式首字 ' + esc(r.firstTokenMs || 0) + ' ms</span>'
+      + ' <span class="bench-meta">· 总耗时 ' + esc(r.latencyMs || 0) + ' ms</span>'
+      + (r.preview ? '<span class="bench-meta">· ' + esc(r.preview) + '</span>' : '');
+    return '<span class="bench-bad">✗ ' + esc(r.error || '测速失败') + '</span>';
+  }
+  function refreshBenchSlot(id) {
+    var el = null;
+    $$('#modelList .model-item').forEach(function (x) { if (models[+x.dataset.i] && models[+x.dataset.i].id === id) el = x; });
+    if (!el) return;
+    var slot = el.querySelector('.mi-bench'); if (slot) slot.innerHTML = benchSlotHtml(id);
+    var b = el.querySelector('.mi-test'); if (b) b.classList.toggle('testing', !!(benchResults[id] && benchResults[id].state === 'running'));
+  }
   function renderModels(filter) {
     var list = $('#modelList');
     if (!list) return;
@@ -615,10 +694,14 @@
         var active = m.id === cur;
         var picked = modelPicked(m.id);
         var badge = m.isDefault ? '<span class="mi-badge">默认</span>' : (m.paid || !m.available ? '<span class="mi-badge paid">需开通</span>' : '');
+        var bres = benchResults[m.id];
         return '<div class="model-item' + (active ? ' active' : '') + (m.available === false ? ' disabled' : '') + '" data-i="' + i + '">'
           + '<label class="mi-check" title="暴露给 /v1/models"><input type="checkbox" data-pick="' + i + '"' + (picked ? ' checked' : '') + '></label>'
-          + '<div class="mi-main"><span class="mi-name">' + esc(m.name || prettyModel(m.id)) + '</span><span class="mi-id">' + esc(m.id) + '</span></div>'
-          + badge + '</div>';
+          + '<div class="mi-main"><span class="mi-name">' + esc(m.name || prettyModel(m.id)) + '</span><span class="mi-id">' + esc(m.id) + '</span>'
+          + '<div class="mi-bench">' + benchSlotHtml(m.id) + '</div></div>'
+          + badge
+          + '<button class="mi-test' + (bres && bres.state === 'running' ? ' testing' : '') + '" data-test="' + i + '" title="只测这个模型（流式首字）" type="button">测</button>'
+          + '</div>';
       }).join('');
       return '<div class="model-group"><div class="mg-title">' + esc(v) + ' <span class="ui-meta">' + groups[v].length + '</span></div>' + items + '</div>';
     }).join('');
@@ -644,6 +727,35 @@
         if (m.available === false) { toast('该模型当前账号未开通', 'bad'); return; }
         switchModel(m.id, m.name);
       });
+    });
+    // 单个模型测速：与测试页 / 一键测速用同一个 /api/chat-probe，结果就地显示
+    $$('#modelList .mi-test').forEach(function (b) {
+      b.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (benchRunning) { toast('正在批量测速，请稍候', 'bad'); return; }
+        var m = models[+b.dataset.test];
+        if (!m || !m.id) return;
+        probeModel(m.id);
+      });
+    });
+  }
+  // 单模型流式探测：写结果到 benchResults 并刷新该卡片，失败也写日志
+  function probeModel(id) {
+    benchResults[id] = { state: 'running' };
+    refreshBenchSlot(id);
+    api('GET', '/api/chat-probe?model=' + encodeURIComponent(id), '').then(function (resp) {
+      var r = (resp && resp.data) || resp || {};
+      benchResults[id] = {
+        ok: !!r.ok, firstTokenMs: r.firstTokenMs || 0, latencyMs: r.latencyMs || 0,
+        preview: (r.reply || '').slice(0, 20), error: r.error || ''
+      };
+      if (!r.ok) console.warn('[测速失败] ' + id + '：' + (r.error || '未知错误'));
+      refreshBenchSlot(id);
+    }).catch(function (e) {
+      benchResults[id] = { ok: false, error: e.message || '请求失败（网关未就绪）', latencyMs: 0 };
+      console.warn('[测速失败] ' + id + '：' + (e.message || '请求失败'));
+      refreshBenchSlot(id);
+      toast('测速失败：' + (e.message || '请求失败'), 'bad');
     });
   }
   function markPickDirty(on) {
@@ -743,7 +855,8 @@
       if (r.ok) {
         showResult('#testResult',
           '<div class="ui-title"><span class="ui-ok">✓ 连通正常</span> <span class="ui-meta">· ' + esc(r.model || (cfg.model || '')) + '</span></div>'
-          + '<div class="ui-changelog"><b>首字耗时：</b>' + esc(r.firstTokenMs || 0) + ' ms　<b>总耗时：</b>' + esc(r.latencyMs || 0) + ' ms</div>'
+          +           '<div class="ui-changelog"><b>流式首字耗时（TTFT）：</b>' + esc(r.firstTokenMs || 0) + ' ms　<b>总耗时：</b>' + esc(r.latencyMs || 0) + ' ms</div>'
+          + '<div class="ui-meta">以 stream:true 发「用一句话介绍你自己」，首个非空 token 到达即计时</div>'
           + '<div class="ui-changelog">' + esc(r.reply || '') + '</div>');
         toast('连通正常 · 首字 ' + (r.firstTokenMs || 0) + 'ms', 'ok');
       } else {

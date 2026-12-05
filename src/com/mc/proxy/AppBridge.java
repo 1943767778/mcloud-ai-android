@@ -82,6 +82,10 @@ public class AppBridge {
         } catch (Exception ignored) {}
     }
 
+    /** 设备在当前 Wi-Fi 下的局域网 IP，用于生成局域网访问链接。 */
+    @JavascriptInterface
+    public String getLanIp() { return Core.lanIp(); }
+
     /* ---------- 配置 ---------- */
 
     @JavascriptInterface
@@ -174,6 +178,7 @@ public class AppBridge {
             o.put("uptime", Core.uptime());
             JSONObject c = Core.config();
             o.put("host", c.optString("host", "127.0.0.1"));
+            o.put("lanEnabled", "0.0.0.0".equals(c.optString("host", "127.0.0.1")));
             o.put("port", c.optInt("port", 8787));
             o.put("model", c.optString("model", ""));
             o.put("configured", !c.optString("authorization", "").isEmpty());
@@ -296,7 +301,14 @@ public class AppBridge {
                 HttpURLConnection c = null;
                 try {
                     JSONObject cfg = Core.config();
-                    String base = "http://" + cfg.optString("host", "127.0.0.1") + ":" + cfg.optInt("port", 8787);
+                    // 本地调用一律走回环 127.0.0.1：即使开了局域网绑定 0.0.0.0，回环永远可连。
+                    // 并在发请求前等端口真正就绪，消除「测速时无法连接 127.0.0.1」的竞态。
+                    if ((path.indexOf("chat-probe") >= 0 || path.indexOf("bench-models") >= 0
+                            || path.indexOf("deep=1") >= 0) && !Core.waitForGateway(12000)) {
+                        emit(cb, obj("type", "error", "message", "代理网关未就绪，请点「重启代理」后重试"));
+                        return;
+                    }
+                    String base = "http://127.0.0.1:" + cfg.optInt("port", 8787);
                     c = (HttpURLConnection) new URL(base + path).openConnection();
                     c.setRequestMethod(method);
                     c.setConnectTimeout(8000);

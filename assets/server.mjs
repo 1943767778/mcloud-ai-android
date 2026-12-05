@@ -561,6 +561,8 @@ function prettyUpstreamName(code) {
  * 【统一流式测速】向本地网关发 stream:true 请求，测「首字耗时」(TTFT)。
  * 两个测速点（配置页单模型 / 模型抽屉一键测速）共用此函数，保证口径一致。
  *
+ * - 自调用固定走 127.0.0.1：即使开启局域网绑定 0.0.0.0，本机回环也始终可连，
+ *   避免"测速报无法连接 127.0.0.1"。
  * - 首字 = 第一个非空 delta.content 到达的时刻（跳过空的 role chunk）。
  * - 首字超时：firstTimeoutMs（默认 20s）；超时后立即中止并报错。
  * - 正文收集到 [DONE] 为止，maxMs 为整体兜底超时。
@@ -578,7 +580,7 @@ async function probeStreamFirstToken(model, opts = {}) {
   let reply = '';
   let sawError = '';
   try {
-    const r = await fetch(`http://${CFG.host}:${CFG.port}/v1/chat/completions`, {
+    const r = await fetch(`http://127.0.0.1:${CFG.port}/v1/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
