@@ -146,7 +146,7 @@
       return cb(id, { type: 'result', status: 200, body: '{"ok":true}' });
     },
     chat: function (payload, id) {
-      var reply = '这是**浏览器预览**的演示回复，真机上会由本机网关实时流式输出。\n\n```js\nconsole.log("云犀网关")\n```';
+      var reply = '这是**浏览器预览**的演示回复，真机上会由本机网关实时流式输出。\n\n```js\nconsole.log("移动网关")\n```';
       var parts = reply.match(/[\s\S]{1,12}/g) || [], i = 0;
       var t = setInterval(function () {
         if (i < parts.length) cb(id, { type: 'data', data: JSON.stringify({ choices: [{ delta: { content: parts[i++] } }] }) });

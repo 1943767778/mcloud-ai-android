@@ -1,4 +1,4 @@
-/* ===== 王靖博网关 · 前端逻辑 v2.1 ===== */
+/* ===== 移动网关 · 前端逻辑 v2.1 ===== */
 (function () {
   'use strict';
   var $ = function (s) { return document.querySelector(s); };

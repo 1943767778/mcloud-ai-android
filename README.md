@@ -1,4 +1,4 @@
-# 王靖博网关（WJB AI Gateway · Android 版）· v2.7.0
+# 移动网关（MOBILE AI Gateway · Android 版）· v2.7.0
 
 把 [lzp665/mcloud-ai-proxy](https://github.com/lzp665/mcloud-ai-proxy) **整个代理服务**装进 APK：**不需要 Termux、不需要 root**，点一下按钮就在手机里跑起 `server.mjs`，所有原本要在终端敲的操作都变成可视化界面。
 
@@ -7,11 +7,11 @@
 - **内置脚本**：`server.mjs`、`app-label.mjs`、`config.example.json` 原样打包
 - **UI**：控制台 / 终端 / 配置 / 日志 / 用量 / 模型源 / 分区 七个页面，深色浅色双主题
 
-## v2.7.0 新增（王靖博网关）
+## v2.7.0 新增（移动网关）
 
 | 项目 | 说明 |
 | --- | --- |
-| **更名王靖博网关** | 应用名、界面标题、通知、仓库描述统一为「王靖博网关 / WJB AI GATEWAY」。 |
+| **更名移动网关** | 应用名、界面标题、通知、仓库描述统一为「移动网关 / MOBILE AI GATEWAY」。 |
 | **移除内置聊天** | 删除内置对话界面（聊天 tab / 会话 / 消息编辑），聚焦网关本身；`server.mjs` 的 `/v1/chat/completions` API 不受影响。 |
 | **手机直连免费池** | 「模型源」页新增 Kilo / LLM7 / OVHcloud / BlockRun / OpenCode Zen / Pollinations 六个免登录免费池，均手机直连、无需电脑。 |
 | **免费池测速** | 每个免费池可一键探测延迟与可用模型数（经本地网关代理，规避跨域），按延迟着色。 |

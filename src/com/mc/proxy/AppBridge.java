@@ -75,7 +75,7 @@ public class AppBridge {
     public void copy(final String text) {
         try {
             ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("王靖博", text == null ? "" : text));
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("移动网关", text == null ? "" : text));
             web.post(new Runnable() {
                 public void run() { Toast.makeText(activity, "已复制", Toast.LENGTH_SHORT).show(); }
             });

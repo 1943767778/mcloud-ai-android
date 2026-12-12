@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ================================================================
-# 云犀网关 · 一键发布脚本
+# 移动网关 · 一键发布脚本
 # 每次改完代码后跑这个脚本，自动完成：
 #   1) 构建并签名 APK
 #   2) 把真实 APK 体积与 SHA-256 写回 version.json（供客户端校验下载完整性）
@@ -79,7 +79,7 @@ if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
   gh release upload "$TAG" "$APK" --repo "$REPO" --clobber >/dev/null
   echo "    已更新已有 Release $TAG 的 APK"
 else
-  gh release create "$TAG" "$APK" --repo "$REPO" --title "云犀网关 $TAG" \
+  gh release create "$TAG" "$APK" --repo "$REPO" --title "移动网关 $TAG" \
     --notes "${CHANGELOG:-见 version.json}" >/dev/null
   echo "    已创建新 Release $TAG"
 fi
